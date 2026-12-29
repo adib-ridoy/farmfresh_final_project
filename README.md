@@ -1,101 +1,98 @@
 # FarmFresh
-CSE-400 final year project
 
-## Project Overview
-FarmFresh is a marketplace web application that connects buyers with local farmers. It supports product browsing, search, filtering, cart management, checkout, farmer profiles, and seller features. The current implementation uses Node.js with Express, EJS templates, and PostgreSQL.
+FarmFresh is a Node.js and PostgreSQL marketplace for buyers and sellers. It includes local authentication, seller onboarding, product management, shopping cart, checkout, order history, farmer profiles, and product reviews.
 
-## The Quality of the Analysis
-This section summarizes the analysis work that informs the system’s requirements and constraints.
+## Technology
 
-### Stakeholders
-- **Buyers**: discover and purchase farm products.
-- **Sellers/Farmers**: list products, manage stock, and view orders.
-- **Admins (future)**: verify farmers, moderate listings, and monitor activity.
+- Node.js and Express
+- EJS templates
+- PostgreSQL with `pg`
+- express-session and Passport Google OAuth
+- bcryptjs
+- Helmet, express-rate-limit, and express-validator
+- Multer disk uploads
 
-### Core Functional Requirements
-- User authentication (buyer/seller), including Google OAuth.
-- Product catalog with search, filter, and sorting.
-- Product detail view with ratings and comments.
-- Cart operations (add, update quantity, remove).
-- Checkout flow with delivery details and payment method selection.
-- Seller onboarding (create shop) and product management.
-- Farmer profile pages and contact details.
+## Requirements
 
-### Non-Functional Requirements
-- **Performance**: responsive catalog and search results.
-- **Security**: protect sessions, user data, and product uploads.
-- **Usability**: clear stock feedback, simple checkout, and consistent UI.
-- **Reliability**: stable cart and order updates.
+- Node.js 20 or newer
+- PostgreSQL 12 or newer
+- A local `.env` file based on `.env.example`
 
-### Constraints & Assumptions
-- PostgreSQL is used as the primary database.
-- EJS templates serve server-rendered pages.
-- File uploads are stored on disk under `public/uploads/`.
+## Setup
 
-### Current Gaps Identified
-- Monolithic server file (`index.js`) with mixed concerns.
-- Limited input validation and centralized error handling.
-- Minimal documentation and testing coverage.
+```bash
+npm install
+Copy-Item .env.example .env
+npm run db:init
+npm start
+```
 
-## Design
-This section outlines the architectural and data design decisions.
+Open `http://localhost:3000`.
 
-### Architecture (Current)
-- **Server**: Express app in a single entry point (`index.js`).
-- **Views**: EJS templates located in `views/` with shared partials.
-- **Static assets**: `public/` for CSS, JS, and uploads.
-- **Database**: PostgreSQL schema defined in `config/schema.js`.
+## Environment Variables
 
-### Proposed MVC Structure (Recommended)
-To improve maintainability, the project should be structured in MVC:
+```env
+DB_USER=postgres
+DB_PASSWORD=your_password
+DB_HOST=localhost
+DB_PORT=5432
+DB_NAME=farmfresh
+PORT=3000
+NODE_ENV=development
+SESSION_SECRET=replace_with_a_random_secret
+DELIVERY_FEE=50
+GOOGLE_CLIENT_ID=
+GOOGLE_CLIENT_SECRET=
+GOOGLE_CALLBACK_URL=http://localhost:3000/auth/google/callback
+```
 
-- **Models**: database access logic (e.g., `models/product.model.js`).
-- **Views**: EJS pages (already in place).
-- **Controllers**: request/response logic (e.g., `controllers/products.controller.js`).
-- **Routes**: URL mapping (e.g., `routes/products.routes.js`).
+Never commit `.env`. Generate a session secret with:
 
-### Data Design (Key Entities)
-- **Users**: buyer/seller accounts, authentication, and profile details.
-- **Farmers**: seller profiles and farm details.
-- **Products**: listings with price, stock, category, and image URL.
-- **Cart**: user-specific cart items.
-- **Orders**: checkout records and order items.
-- **Reviews**: ratings and comments tied to products.
+```bash
+node -e "console.log(require('crypto').randomBytes(64).toString('hex'))"
+```
 
-### UI/UX Design Notes
-- Product availability uses clear messaging (in-stock, low-stock, stock out).
-- Cart quantity changes provide modal feedback rather than alerts.
-- Filter and sorting interactions are applied consistently from the sidebar.
+## Database
 
-## Preliminary Development
-This section describes the initial implementation status and key deliverables.
+Create a PostgreSQL database named `farmfresh`, then run:
 
-### Completed Features
-- Authentication (local + Google OAuth)
-- Product listing, search, and filtering
-- Product detail page with ratings and comments
-- Cart add/update/remove with stock checks
-- Checkout workflow with delivery data
-- Seller shop creation and product upload
-- Farmer profiles with product previews
+```bash
+npm run db:init
+```
 
-### In-Progress / Improvement Areas
-- Refactor into MVC structure
-- Add centralized validation and error handling
-- Improve security (headers, rate limiting, CSRF protection)
-- Add automated tests and documentation
+The startup process also initializes the schema. PostgreSQL migrations include checkout and seller ownership changes.
 
-### Implementation Notes
-- Server entry: `index.js`
-- Database schema: `config/schema.js`
-- Views: `views/*.ejs`
-- Public assets: `public/`
+## Commands
 
-### Development Setup (Brief)
-1. Install dependencies: `npm install`
-2. Configure `.env` (see `.env.example`)
-3. Initialize database: `npm run db:init`
-4. Start server: `npm start`
+```bash
+npm start
+npm run dev
+npm run db:init
+npm run test:phase2
+npm run test:phase4
+npm audit
+```
 
-## Project Status
-This project is functional as a final-year prototype, with ongoing improvements planned for code structure, security, and test coverage.
+## Development Structure
+
+- `index.js` - application entry point and route composition
+- `config/` - database, application configuration, and schema
+- `middleware/` - authentication, security, validation, uploads, and errors
+- `routes/` - route modules
+- `controllers/` - request handlers
+- `models/` - database repository functions
+- `views/` - EJS templates
+- `public/` - static assets and uploads
+- `scripts/` - repeatable verification scripts
+
+## Security
+
+Phase 3 security controls include Helmet headers, secure session settings, login and registration limits, origin protection, server-side validation, upload restrictions, and centralized error handling.
+
+## Production Notes
+
+Set `NODE_ENV=production`, use HTTPS, generate a strong `SESSION_SECRET`, set PostgreSQL SSL credentials when required, configure the deployed Google OAuth callback, and restrict database access to the application host.
+
+## Test Accounts
+
+Verification scripts create isolated test records with `@example.test` addresses and should not be used against a production database.
