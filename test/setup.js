@@ -1,0 +1,49 @@
+import "dotenv/config.js";
+
+process.env.NODE_ENV = "test";
+process.env.DB_NAME = "farmfresh_test";
+
+if ((process.env.DB_NAME || "").includes("farmfresh_test") === false) {
+  throw new Error('Tests require DB_NAME to include "farmfresh_test"');
+}
+import pool from "../config/database.js";
+import { initializeDatabase } from "../config/schema.js";
+
+export async function resetTestDatabase() {
+  await initializeDatabase();
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query(
+      "DELETE FROM reviews WHERE user_id IN (SELECT id FROM users WHERE email LIKE $1)",
+      ["phase7-%"],
+    );
+    await client.query(
+      "DELETE FROM cart WHERE user_id IN (SELECT id FROM users WHERE email LIKE $1)",
+      ["phase7-%"],
+    );
+    await client.query(
+      "DELETE FROM order_items WHERE order_id IN (SELECT id FROM orders WHERE user_id IN (SELECT id FROM users WHERE email LIKE $1))",
+      ["phase7-%"],
+    );
+    await client.query(
+      "DELETE FROM orders WHERE user_id IN (SELECT id FROM users WHERE email LIKE $1)",
+      ["phase7-%"],
+    );
+    await client.query("DELETE FROM products WHERE name LIKE $1", ["Phase7 %"]);
+    await client.query("DELETE FROM farmers WHERE farm_name LIKE $1", [
+      "Phase7 %",
+    ]);
+    await client.query("DELETE FROM users WHERE email LIKE $1", ["phase7-%"]);
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+export async function closeTestDatabase() {
+  await pool.end();
+}

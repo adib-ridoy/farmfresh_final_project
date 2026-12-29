@@ -71,7 +71,6 @@ router.post(
       .isInt({ min: 1 })
       .withMessage("Valid product ID is required"),
     body("quantity")
-      .optional({ values: "falsy" })
       .isInt({ min: 1, max: 100000 })
       .withMessage("Quantity must be a positive integer"),
   ],

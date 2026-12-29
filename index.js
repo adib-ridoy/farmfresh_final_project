@@ -137,16 +137,22 @@ app.use(authRoutes);
 app.use(notFoundHandler);
 app.use(errorHandler);
 
-(async () => {
-  try {
-    await initializeDatabase();
-    console.log("Database initialized");
-    app.listen(port, () => {
-      console.log(`Server running on http://localhost:${port}`);
-    });
-  } catch (err) {
+export { app };
+
+export async function startServer() {
+  await initializeDatabase();
+  console.log("Database initialized");
+  return app.listen(port, () => {
+    console.log(`Server running on http://localhost:${port}`);
+  });
+}
+
+if (process.env.NODE_ENV !== "test") {
+  startServer().catch((err) => {
     console.error("Startup failed:", err.message || err);
-    console.error("Make sure PostgreSQL is running and .env credentials are correct");
+    console.error(
+      "Make sure PostgreSQL is running and .env credentials are correct",
+    );
     process.exit(1);
-  }
-})();
+  });
+}

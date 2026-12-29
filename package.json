@@ -9,7 +9,9 @@
     "db:init": "node db-init.js",
     "test:phase2": "node scripts/phase2-checkout-test.js",
     "test:phase4": "node scripts/phase4-authorization-test.js",
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:phase7": "vitest run test/phase7.integration.test.js"
   },
   "keywords": [],
   "author": "",
@@ -30,6 +32,8 @@
     "pg": "^8.17.1"
   },
   "devDependencies": {
-    "nodemon": "^3.1.15"
+    "nodemon": "^3.1.15",
+    "supertest": "^7.3.2",
+    "vitest": "^5.1.2"
   }
 }
