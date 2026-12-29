@@ -1,4 +1,4 @@
-import pool from './database.js';
+import pool from "./database.js";
 
 // SQL schema for FarmFresh database
 const schema = `
@@ -90,10 +90,12 @@ CREATE TABLE IF NOT EXISTS bids (
 );
 
 -- Orders table
+-- Farmer ownership is determined by order_items -> products -> farmers so one
+-- buyer order can contain products from multiple sellers.
 CREATE TABLE IF NOT EXISTS orders (
     id SERIAL PRIMARY KEY,
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    farmer_id INTEGER NOT NULL REFERENCES farmers(id) ON DELETE CASCADE,
+    farmer_id INTEGER REFERENCES farmers(id) ON DELETE CASCADE,
     order_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     delivery_date TIMESTAMP,
     total_price DECIMAL(10, 2) NOT NULL,
@@ -156,31 +158,36 @@ CREATE INDEX IF NOT EXISTS idx_orders_user_id ON orders(user_id);
 CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status);
 CREATE INDEX IF NOT EXISTS idx_cart_user_id ON cart(user_id);
 CREATE INDEX IF NOT EXISTS idx_wishlist_user_id ON wishlist(user_id);
+
+-- Existing installations: orders can contain products from multiple sellers.
+ALTER TABLE orders ALTER COLUMN farmer_id DROP NOT NULL;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_method VARCHAR(50);
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS is_paid BOOLEAN DEFAULT FALSE;
 `;
 
 // Function to initialize database
 async function initializeDatabase() {
-    const client = await pool.connect();
-    try {
-        console.log('Initializing FarmFresh database schema...');
-        
-        // Split the schema into individual statements
-        const statements = schema
-            .split(';')
-            .map(statement => statement.trim())
-            .filter(statement => statement.length > 0);
-        
-        for (const statement of statements) {
-            await client.query(statement);
-        }
-        
-        console.log('✓ Database schema initialized successfully!');
-    } catch (error) {
-        console.error('Error initializing database:', error);
-        throw error;
-    } finally {
-        client.release();
+  const client = await pool.connect();
+  try {
+    console.log("Initializing FarmFresh database schema...");
+
+    // Split the schema into individual statements
+    const statements = schema
+      .split(";")
+      .map((statement) => statement.trim())
+      .filter((statement) => statement.length > 0);
+
+    for (const statement of statements) {
+      await client.query(statement);
     }
+
+    console.log("✓ Database schema initialized successfully!");
+  } catch (error) {
+    console.error("Error initializing database:", error);
+    throw error;
+  } finally {
+    client.release();
+  }
 }
 
 export { initializeDatabase, pool };
