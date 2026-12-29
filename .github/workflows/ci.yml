@@ -1,0 +1,70 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test and audit
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: farmfresh_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres -d farmfresh_test"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+
+    env:
+      NODE_ENV: test
+      DB_HOST: 127.0.0.1
+      DB_PORT: 5432
+      DB_NAME: farmfresh_test
+      DB_USER: postgres
+      DB_PASSWORD: postgres
+      SESSION_SECRET: ci-only-session-secret
+      DELIVERY_FEE: 50
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Check JavaScript syntax
+        run: |
+          node --check index.js
+          find config middleware models controllers routes test scripts -type f -name '*.js' -print0 | xargs -0 -n1 node --check
+
+      - name: Initialize test database
+        run: npm run db:init
+
+      - name: Run integration tests
+        run: npm test
+
+      - name: Run dependency audit
+        run: npm audit --omit=dev --audit-level=high
+
+      - name: Validate Docker Compose configuration
+        run: docker compose config
