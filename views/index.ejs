@@ -179,8 +179,35 @@
     })();
 </script>
 
+<section id="auctions" class="live-auctions">
+  <div class="container">
+    <div class="section-header">
+      <div><h2 class="section-title"><i class="fas fa-gavel"></i> Live Auctions</h2><p class="section-subtitle">Bid on bulk produce directly from farmers</p></div>
+      <a class="btn btn-outline" href="/auctions">View All Auctions</a>
+    </div>
+    <% if (!auctions || auctions.length === 0) { %>
+      <p style="color:#666;">No live or upcoming auctions at the moment.</p>
+    <% } else { %>
+      <div class="auction-grid">
+        <% auctions.forEach(a => { %>
+          <article class="auction-card">
+            <div class="auction-header"><span class="auction-badge live"><%= a.status %></span></div>
+            <div class="auction-content">
+              <h3><a href="/auction/<%= a.id %>"><%= a.title %></a></h3>
+              <p><%= a.quantity %> <%= a.unit %> from <%= a.farm_name %></p>
+              <p>Current bid: <strong>৳<%= a.current_bid || a.starting_price %></strong></p>
+              <p>Ends: <%= new Date(a.ends_at).toLocaleString() %></p>
+              <a class="btn btn-primary btn-block" href="/auction/<%= a.id %>">View Auction</a>
+            </div>
+          </article>
+        <% }) %>
+      </div>
+    <% } %>
+  </div>
+</section>
+
 <% if (false) { %>
-<!-- Live Auction Section -->
+<!-- Legacy auction preview -->
 <section id="auctions" class="live-auctions">
     <div class="container">
         <div class="section-header">

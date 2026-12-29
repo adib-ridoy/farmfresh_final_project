@@ -5,6 +5,7 @@ import pg from "pg";
 import { app } from "../index.js";
 import pool from "../config/database.js";
 import { resetTestDatabase, closeTestDatabase } from "./setup.js";
+import { runAuctionLifecycle } from "../models/auction.repository.js";
 
 let buyerId;
 let buyerCookie;
@@ -248,6 +249,111 @@ describe("cart and checkout", () => {
         paymentMethod: "cod",
       });
     expect(response.status).toBe(400);
+  });
+});
+
+describe("auctions", () => {
+  it("lists auctions and accepts seller creation", async () => {
+    const listing = await request(app).get("/auctions");
+    expect(listing.status).toBe(200);
+
+    const startsAt = new Date(Date.now() + 60 * 1000).toISOString();
+    const endsAt = new Date(Date.now() + 3 * 60 * 1000).toISOString();
+    const created = await request(app)
+      .post("/create-auction")
+      .set("Cookie", sellerCookie)
+      .type("form")
+      .send({
+        productId,
+        title: "Phase7 Live Auction",
+        description: "Phase7 auction test",
+        category: "vegetables",
+        quantity: "2",
+        unit: "kg",
+        startingPrice: "30",
+        reservePrice: "25",
+        minimumIncrement: "5",
+        deliveryLocation: "Dhaka",
+        startsAt,
+        endsAt,
+        antiSnipingMinutes: "2",
+      });
+    expect(created.status).toBe(302);
+  });
+
+  it("supports a buyer bid and auction chat", async () => {
+    const auctionRes = await pool.query(
+      `INSERT INTO auctions
+       (farmer_id,product_id,title,description,category,quantity,unit,
+        starting_price,reserve_price,minimum_increment,delivery_location,
+        registration_starts_at,starts_at,ends_at,status,current_bid)
+       VALUES ($1,$2,'Phase7 Bid Auction','Test','vegetables',2,'kg',30,25,5,'Dhaka',NOW()-INTERVAL '20 minutes',NOW()-INTERVAL '1 minute',NOW()+INTERVAL '10 minutes','live',30)
+       RETURNING id`,
+      [farmerId, productId],
+    );
+    const auctionId = auctionRes.rows[0].id;
+
+    const sellerBid = await request(app)
+      .post(`/auction/${auctionId}/bid`)
+      .set("Cookie", sellerCookie)
+      .send({ bidAmount: 35 });
+    expect(sellerBid.status).toBe(403);
+
+    const buyerBid = await request(app)
+      .post(`/auction/${auctionId}/bid`)
+      .set("Cookie", buyerCookie)
+      .send({ bidAmount: 35 });
+    expect(buyerBid.status).toBe(200);
+
+    const chat = await request(app)
+      .post(`/auction/${auctionId}/message`)
+      .set("Cookie", buyerCookie)
+      .send({ message: "Phase7 auction chat" });
+    expect(chat.status).toBe(200);
+
+    const detail = await request(app).get(`/auction/${auctionId}`);
+    expect(detail.status).toBe(200);
+  });
+
+  it("ends the auction and creates a winner order", async () => {
+    const auctionRes = await pool.query(
+      `INSERT INTO auctions
+       (farmer_id,product_id,title,description,category,quantity,unit,
+        starting_price,reserve_price,minimum_increment,delivery_location,
+        registration_starts_at,starts_at,ends_at,status,current_bid,highest_bidder_id,total_bids)
+       VALUES ($1,$2,'Phase7 Winning Auction','Test','vegetables',2,'kg',30,25,5,'Dhaka',NOW()-INTERVAL '20 minutes',NOW()-INTERVAL '10 minutes',NOW()-INTERVAL '1 minute','live',35,$3,1)
+       RETURNING id`,
+      [farmerId, productId, buyerId],
+    );
+    const auctionId = auctionRes.rows[0].id;
+    await pool.query(
+      "INSERT INTO bids(auction_id,user_id,bid_amount,bid_time) VALUES($1,$2,35,NOW())",
+      [auctionId, buyerId],
+    );
+
+    await runAuctionLifecycle();
+
+    const winner = await pool.query(
+      "SELECT winner_id,payment_status,winning_bid FROM auction_winners WHERE auction_id=$1",
+      [auctionId],
+    );
+    expect(winner.rowCount).toBe(1);
+    expect(winner.rows[0].winner_id).toBe(buyerId);
+
+    const settled = await request(app)
+      .post(`/auction/${auctionId}/settle`)
+      .set("Cookie", buyerCookie)
+      .send({
+        deliveryAddress: "Phase7 Winning Address",
+        paymentMethod: "cod",
+      });
+    expect(settled.status).toBe(200);
+
+    const order = await pool.query(
+      "SELECT auction_id FROM orders WHERE auction_id=$1",
+      [auctionId],
+    );
+    expect(order.rowCount).toBe(1);
   });
 });
 

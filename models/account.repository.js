@@ -28,7 +28,7 @@ export function insertUser(values) {
 
 export function findMyOrders(userId) {
   return pool.query(
-    `SELECT id, order_date, delivery_date, total_price, delivery_address, status
+    `SELECT id, auction_id, order_date, delivery_date, total_price, delivery_address, status
      FROM orders WHERE user_id = $1 ORDER BY order_date DESC`,
     [userId],
   );

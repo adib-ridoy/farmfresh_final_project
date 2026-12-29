@@ -18,6 +18,7 @@
             <ul class="nav-menu">
                 <li><a href="/" class="nav-link">Home</a></li>
                 <li><a href="#marketplace" class="nav-link" onclick="handleNavClick(event, '#marketplace', '/products')">Marketplace</a></li>
+                <li><a href="/auctions" class="nav-link">Auctions</a></li>
                 <li><a href="#farmers" class="nav-link" onclick="handleNavClick(event, '#farmers', '/farmers')">Farmers</a></li>
                 <li style="margin-left: auto; display: flex; align-items: center; gap: 8px;">
                     <button class="btn btn-icon nav-search-toggle" aria-label="Search" id="navSearchToggle" style="display:none;">
@@ -56,6 +57,8 @@
                             <% if (user.role === 'seller') { %>
                                 <a href="/add-product" class="dropdown-item" style="display:block; padding:10px 12px; color:#111; text-decoration:none;"><i class="fas fa-plus" style="margin-right:6px;"></i> Add Product</a>
                                 <a href="/seller/orders" class="dropdown-item" style="display:block; padding:10px 12px; color:#111; text-decoration:none;"><i class="fas fa-inbox" style="margin-right:6px;"></i> Placed Orders</a>
+                                <a href="/create-auction" class="dropdown-item" style="display:block; padding:10px 12px; color:#111; text-decoration:none;"><i class="fas fa-gavel" style="margin-right:6px;"></i> Create Auction</a>
+                                <a href="/seller/auctions" class="dropdown-item" style="display:block; padding:10px 12px; color:#111; text-decoration:none;"><i class="fas fa-tasks" style="margin-right:6px;"></i> My Auctions</a>
                             <% } %>
                             <a href="/my-orders" class="dropdown-item" style="display:block; padding:10px 12px; color:#111; text-decoration:none;">My Orders</a>
                             <a href="/logout" class="dropdown-item" style="display:block; padding:10px 12px; color:#c00; text-decoration:none;">Logout</a>

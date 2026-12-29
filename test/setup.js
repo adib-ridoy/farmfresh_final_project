@@ -30,6 +30,39 @@ export async function resetTestDatabase() {
       "DELETE FROM orders WHERE user_id IN (SELECT id FROM users WHERE email LIKE $1)",
       ["phase7-%"],
     );
+    await client.query(
+      `DELETE FROM order_items WHERE product_id IN
+       (SELECT id FROM products WHERE name LIKE $1)`,
+      ["Phase7 %"],
+    );
+    await client.query(
+      `DELETE FROM auction_notifications WHERE auction_id IN
+       (SELECT id FROM auctions WHERE title LIKE $1)`,
+      ["Phase7 %"],
+    );
+    await client.query(
+      `DELETE FROM auction_events WHERE auction_id IN
+       (SELECT id FROM auctions WHERE title LIKE $1)`,
+      ["Phase7 %"],
+    );
+    await client.query(
+      `DELETE FROM auction_messages WHERE auction_id IN
+       (SELECT id FROM auctions WHERE title LIKE $1)`,
+      ["Phase7 %"],
+    );
+    await client.query(
+      `DELETE FROM auction_winners WHERE auction_id IN
+       (SELECT id FROM auctions WHERE title LIKE $1)`,
+      ["Phase7 %"],
+    );
+    await client.query(
+      `DELETE FROM bids WHERE auction_id IN
+       (SELECT id FROM auctions WHERE title LIKE $1)`,
+      ["Phase7 %"],
+    );
+    await client.query("DELETE FROM auctions WHERE title LIKE $1", [
+      "Phase7 %",
+    ]);
     await client.query("DELETE FROM products WHERE name LIKE $1", ["Phase7 %"]);
     await client.query("DELETE FROM farmers WHERE farm_name LIKE $1", [
       "Phase7 %",

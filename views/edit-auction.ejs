@@ -1,0 +1,124 @@
+<%- include("partials/header.ejs") %>
+<section class="seller-application" style="padding: 40px 0">
+  <div class="container" style="max-width: 760px">
+    <h1>Edit Auction</h1>
+    <form
+      class="auth-form"
+      action="/auction/<%= auction.id %>/edit"
+      method="post"
+      enctype="multipart/form-data"
+    >
+      <div class="form-group">
+        <label>Title</label
+        ><input name="title" value="<%= auction.title %>" required />
+      </div>
+      <div class="form-group">
+        <label>Description</label
+        ><textarea name="description" rows="4">
+<%= auction.description || '' %></textarea
+        >
+      </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label>Category</label
+          ><input name="category" value="<%= auction.category || '' %>" />
+        </div>
+        <div class="form-group">
+          <label>Unit</label
+          ><input name="unit" value="<%= auction.unit %>" required />
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label>Quantity</label
+          ><input
+            name="quantity"
+            type="number"
+            min="1"
+            value="<%= auction.quantity %>"
+            required
+          />
+        </div>
+        <div class="form-group">
+          <label>Starting Price</label
+          ><input
+            name="startingPrice"
+            type="number"
+            step="0.01"
+            value="<%= auction.starting_price %>"
+            required
+          />
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label>Reserve Price</label
+          ><input
+            name="reservePrice"
+            type="number"
+            step="0.01"
+            value="<%= auction.reserve_price || '' %>"
+          />
+        </div>
+        <div class="form-group">
+          <label>Minimum Increment</label
+          ><input
+            name="minimumIncrement"
+            type="number"
+            step="0.01"
+            value="<%= auction.minimum_increment %>"
+          />
+        </div>
+      </div>
+      <div class="form-group">
+        <label>Delivery Location</label
+        ><input
+          name="deliveryLocation"
+          value="<%= auction.delivery_location || '' %>"
+        />
+      </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label>Starts At</label
+          ><input
+            name="startsAt"
+            type="datetime-local"
+            value="<%= new Date(auction.starts_at).toISOString().slice(0,16) %>"
+            required
+          />
+        </div>
+        <div class="form-group">
+          <label>Ends At</label
+          ><input
+            name="endsAt"
+            type="datetime-local"
+            value="<%= new Date(auction.ends_at).toISOString().slice(0,16) %>"
+            required
+          />
+        </div>
+      </div>
+      <div class="form-group">
+        <label>Anti-Sniping Minutes</label
+        ><input
+          name="antiSnipingMinutes"
+          type="number"
+          min="0"
+          max="60"
+          value="<%= auction.anti_sniping_minutes %>"
+        />
+      </div>
+      <div class="form-group">
+        <label>Replace Image</label
+        ><input
+          name="image_file"
+          type="file"
+          accept="image/jpeg,image/png,image/webp"
+        />
+      </div>
+      <button class="btn btn-primary btn-block" type="submit">
+        Save Auction
+      </button>
+    </form>
+  </div>
+</section>
+<%- include("partials/footer.ejs") %>

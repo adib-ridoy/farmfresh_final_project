@@ -1,0 +1,37 @@
+<%- include("partials/header.ejs") %>
+<section class="cart-page">
+  <div class="container">
+    <h1>My Auctions</h1>
+    <a class="btn btn-primary" href="/create-auction">Create Auction</a>
+    <% if (!auctions || auctions.length === 0) { %>
+      <p style="margin-top:20px;">You have not created any auctions.</p>
+    <% } else { %>
+      <table style="width:100%; margin-top:20px; border-collapse:collapse;">
+        <thead><tr><th>Title</th><th>Status</th><th>Quantity</th><th>Current Bid</th><th>Ends</th><th></th></tr></thead>
+        <tbody>
+          <% auctions.forEach(a => { %><tr>
+            <td><%= a.title %></td><td><%= a.status %></td><td><%= a.quantity %> <%= a.unit %></td>
+            <td>৳<%= a.current_bid || a.starting_price %></td><td><%= new Date(a.ends_at).toLocaleString() %></td>
+            <td>
+              <a class="btn btn-outline" href="/auction/<%= a.id %>">View</a>
+              <% if (['draft','scheduled'].includes(a.status) && Number(a.total_bids) === 0) { %>
+                <a class="btn btn-outline" href="/auction/<%= a.id %>/edit">Edit</a>
+                <button class="btn btn-outline" type="button" onclick="cancelAuction(<%= a.id %>)">Cancel</button>
+              <% } %>
+            </td>
+          </tr><% }) %>
+        </tbody>
+      </table>
+    <% } %>
+  </div>
+</section>
+<script>
+async function cancelAuction(id) {
+  if (!confirm('Cancel this auction?')) return;
+  const response = await fetch(`/auction/${id}/cancel`, {method:'POST'});
+  const data = await response.json();
+  if (response.ok) location.reload();
+  else alert(data.message);
+}
+</script>
+<%- include("partials/footer.ejs") %>
