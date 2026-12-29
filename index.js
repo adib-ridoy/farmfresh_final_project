@@ -3,7 +3,12 @@ import bodyParser from "body-parser";
 import bcrypt from "bcryptjs";
 import session from "express-session";
 import multer from "multer";
+import helmet from "helmet";
+import { rateLimit } from "express-rate-limit";
+import { body, validationResult } from "express-validator";
 import passport from "passport";
+import { randomUUID } from "node:crypto";
+import path from "node:path";
 import { Strategy as GoogleStrategy } from "passport-google-oauth2";
 import "dotenv/config.js";
 import { initializeDatabase, pool } from "./config/schema.js";
@@ -11,24 +16,122 @@ import { initializeDatabase, pool } from "./config/schema.js";
 
 const app = express();
 const port = process.env.PORT || 3000;
+const isProduction = process.env.NODE_ENV === "production";
+
+if (!process.env.SESSION_SECRET) {
+  throw new Error("Missing required environment variable: SESSION_SECRET");
+}
 
 // Set up view engine
 app.set("view engine", "ejs");
 app.set("views", "views");
 
+app.use(
+  helmet({
+    contentSecurityPolicy: isProduction ? undefined : false,
+  }),
+);
 app.use(express.static("public"));
-app.use(express.json()); // Parse JSON bodies for API routes (e.g., cart add/update)
-app.use(bodyParser.urlencoded({ extended: true }));
+app.use(express.json({ limit: "100kb" }));
+app.use(bodyParser.urlencoded({ extended: true, limit: "100kb" }));
 app.use(
   session({
-    secret: process.env.SESSION_SECRET || "dev_secret",
+    name: "farmfresh.sid",
+    secret: process.env.SESSION_SECRET,
     resave: false,
     saveUninitialized: false,
+    cookie: {
+      httpOnly: true,
+      sameSite: "lax",
+      secure: isProduction,
+      maxAge: 24 * 60 * 60 * 1000,
+    },
   }),
 );
 
-// Simple disk storage for product images
-const upload = multer({ dest: "public/uploads/" });
+const loginLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 5,
+  standardHeaders: "draft-7",
+  legacyHeaders: false,
+  message: {
+    success: false,
+    message: "Too many login attempts. Try again later.",
+  },
+});
+
+const registrationLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  limit: 10,
+  standardHeaders: "draft-7",
+  legacyHeaders: false,
+  message: {
+    success: false,
+    message: "Too many registration attempts. Try again later.",
+  },
+});
+
+app.use((req, res, next) => {
+  if (!["POST", "PUT", "PATCH", "DELETE"].includes(req.method)) return next();
+
+  const origin = req.get("origin");
+  if (!origin) return next();
+
+  try {
+    const originHost = new URL(origin).host;
+    const requestHost = req.get("x-forwarded-host") || req.get("host");
+    if (originHost !== requestHost) {
+      return res
+        .status(403)
+        .json({ success: false, message: "Request origin is not allowed" });
+    }
+  } catch (_error) {
+    return res
+      .status(403)
+      .json({ success: false, message: "Invalid request origin" });
+  }
+  next();
+});
+
+const upload = multer({
+  storage: multer.diskStorage({
+    destination: "public/uploads/",
+    filename: (_req, file, callback) => {
+      const extension = path.extname(file.originalname).toLowerCase();
+      callback(null, `${randomUUID()}${extension}`);
+    },
+  }),
+  limits: { fileSize: 5 * 1024 * 1024 },
+  fileFilter: (_req, file, callback) => {
+    const allowedMimeTypes = new Set(["image/jpeg", "image/png", "image/webp"]);
+    const allowedExtensions = new Set([".jpg", ".jpeg", ".png", ".webp"]);
+    const extension = path.extname(file.originalname).toLowerCase();
+
+    if (
+      !allowedMimeTypes.has(file.mimetype) ||
+      !allowedExtensions.has(extension)
+    ) {
+      return callback(
+        new multer.MulterError("LIMIT_UNEXPECTED_FILE", "image_file"),
+      );
+    }
+    callback(null, true);
+  },
+});
+
+function handleValidationErrors(req, res, next) {
+  const result = validationResult(req);
+  if (result.isEmpty()) return next();
+
+  const firstError = result.array()[0]?.msg || "Invalid input";
+  if (req.accepts(["html", "json"]) === "json") {
+    return res
+      .status(400)
+      .json({ success: false, message: firstError, errors: result.array() });
+  }
+  return res.status(400).send(firstError);
+}
+
 app.use(passport.initialize());
 app.use(passport.session());
 
@@ -203,48 +306,273 @@ app.get("/cart", async (req, res) => {
 });
 
 // Add to cart
-app.post("/cart/add", async (req, res) => {
-  try {
-    if (!req.session.user) {
-      return res
-        .status(401)
-        .json({ success: false, message: "Please login first" });
-    }
+app.post(
+  "/cart/add",
+  [
+    body("productId")
+      .isInt({ min: 1 })
+      .withMessage("Valid product ID is required"),
+    body("quantity")
+      .optional({ values: "falsy" })
+      .isInt({ min: 1, max: 100000 })
+      .withMessage("Quantity must be a positive integer"),
+  ],
+  handleValidationErrors,
+  async (req, res) => {
+    try {
+      if (!req.session.user) {
+        return res
+          .status(401)
+          .json({ success: false, message: "Please login first" });
+      }
 
-    const { productId, quantity } = req.body;
+      const { productId, quantity } = req.body;
+      const userId = req.session.user.id;
+      const qty = parseInt(quantity) || 1;
+
+      // Check if product exists and has stock
+      const productRes = await pool.query(
+        "SELECT id, stock_quantity FROM products WHERE id = $1",
+        [productId],
+      );
+
+      if (productRes.rowCount === 0) {
+        return res
+          .status(404)
+          .json({ success: false, message: "Product not found" });
+      }
+
+      if (productRes.rows[0].stock_quantity < qty) {
+        return res
+          .status(400)
+          .json({ success: false, message: "Insufficient stock" });
+      }
+
+      // Check if item already in cart
+      const existingRes = await pool.query(
+        "SELECT id, quantity FROM cart WHERE user_id = $1 AND product_id = $2",
+        [userId, productId],
+      );
+
+      let isNewItem = false;
+
+      if (existingRes.rowCount > 0) {
+        // Update quantity
+        const newQty = existingRes.rows[0].quantity + qty;
+        if (newQty > productRes.rows[0].stock_quantity) {
+          return res
+            .status(400)
+            .json({
+              success: false,
+              message: "Quantity exceeds available stock",
+            });
+        }
+        await pool.query("UPDATE cart SET quantity = $1 WHERE id = $2", [
+          newQty,
+          existingRes.rows[0].id,
+        ]);
+        isNewItem = false;
+      } else {
+        // Insert new cart item
+        await pool.query(
+          "INSERT INTO cart (user_id, product_id, quantity) VALUES ($1, $2, $3)",
+          [userId, productId, qty],
+        );
+        isNewItem = true;
+      }
+
+      res.json({ success: true, message: "Product added to cart", isNewItem });
+    } catch (err) {
+      console.error("Add to cart error", err);
+      res
+        .status(500)
+        .json({ success: false, message: "Failed to add to cart" });
+    }
+  },
+);
+
+// Checkout - Create order
+app.post(
+  "/checkout",
+  requireAuth,
+  [
+    body("deliveryAddress")
+      .trim()
+      .isLength({ min: 5, max: 1000 })
+      .withMessage("Delivery address must be 5-1000 characters"),
+    body("phoneNumber")
+      .trim()
+      .isLength({ min: 7, max: 20 })
+      .withMessage("Valid phone number is required"),
+    body("paymentMethod")
+      .isIn(["cod", "bkash", "nagad", "card", "bank"])
+      .withMessage("Invalid payment method"),
+  ],
+  handleValidationErrors,
+  async (req, res) => {
+    const { deliveryAddress, phoneNumber, paymentMethod } = req.body;
     const userId = req.session.user.id;
-    const qty = parseInt(quantity) || 1;
+    const client = await pool.connect();
 
-    // Check if product exists and has stock
-    const productRes = await pool.query(
-      "SELECT id, stock_quantity FROM products WHERE id = $1",
-      [productId],
-    );
+    try {
+      await client.query("BEGIN");
 
-    if (productRes.rowCount === 0) {
-      return res
-        .status(404)
-        .json({ success: false, message: "Product not found" });
+      const cartRes = await client.query(
+        `SELECT c.id, c.quantity, p.id AS product_id, p.farmer_id,
+                    p.price, p.stock_quantity
+             FROM cart c
+             JOIN products p ON c.product_id = p.id
+             WHERE c.user_id = $1
+             FOR UPDATE OF p`,
+        [userId],
+      );
+
+      if (cartRes.rowCount === 0) {
+        await client.query("ROLLBACK");
+        return res
+          .status(400)
+          .json({ success: false, message: "Cart is empty" });
+      }
+
+      const cartItems = cartRes.rows;
+      for (const item of cartItems) {
+        const quantity = Number(item.quantity);
+        if (!Number.isInteger(quantity) || quantity <= 0) {
+          await client.query("ROLLBACK");
+          return res
+            .status(400)
+            .json({ success: false, message: "Invalid cart quantity" });
+        }
+        if (quantity > item.stock_quantity) {
+          await client.query("ROLLBACK");
+          return res.status(400).json({
+            success: false,
+            message: `Insufficient stock for product ID ${item.product_id}`,
+          });
+        }
+      }
+
+      const subtotal = cartItems.reduce(
+        (sum, item) => sum + Number(item.price) * Number(item.quantity),
+        0,
+      );
+      const deliveryFee = 50;
+
+      const orderRes = await client.query(
+        `INSERT INTO orders
+             (user_id, total_price, delivery_address, status, farmer_id,
+              payment_method, is_paid, order_date)
+             VALUES ($1, $2, $3, $4, NULL, $5, $6, NOW())
+             RETURNING id`,
+        [
+          userId,
+          subtotal + deliveryFee,
+          deliveryAddress.trim(),
+          "Pending",
+          paymentMethod,
+          false,
+        ],
+      );
+      const orderId = orderRes.rows[0].id;
+
+      for (const item of cartItems) {
+        const quantity = Number(item.quantity);
+        await client.query(
+          `INSERT INTO order_items (order_id, product_id, quantity, price, subtotal)
+                 VALUES ($1, $2, $3, $4, $5)`,
+          [
+            orderId,
+            item.product_id,
+            quantity,
+            item.price,
+            Number(item.price) * quantity,
+          ],
+        );
+
+        const stockUpdate = await client.query(
+          `UPDATE products
+                 SET stock_quantity = stock_quantity - $1, updated_at = NOW()
+                 WHERE id = $2 AND stock_quantity >= $1`,
+          [quantity, item.product_id],
+        );
+        if (stockUpdate.rowCount !== 1) {
+          throw new Error(
+            `Stock changed while checkout was in progress for product ${item.product_id}`,
+          );
+        }
+      }
+
+      await client.query(
+        "UPDATE users SET phone = $1, updated_at = NOW() WHERE id = $2",
+        [phoneNumber.trim(), userId],
+      );
+      await client.query("DELETE FROM cart WHERE user_id = $1", [userId]);
+      await client.query("COMMIT");
+
+      res.json({
+        success: true,
+        message: "Order placed successfully",
+        orderId,
+      });
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => {});
+      console.error("Checkout error:", err);
+      res
+        .status(500)
+        .json({ success: false, message: "Failed to place order" });
+    } finally {
+      client.release();
     }
+  },
+);
 
-    if (productRes.rows[0].stock_quantity < qty) {
-      return res
-        .status(400)
-        .json({ success: false, message: "Insufficient stock" });
-    }
+// Update cart item quantity
+app.post(
+  "/cart/update",
+  [
+    body("cartId").isInt({ min: 1 }).withMessage("Valid cart ID is required"),
+    body("quantity")
+      .isInt({ min: 1, max: 100000 })
+      .withMessage("Quantity must be a positive integer"),
+  ],
+  handleValidationErrors,
+  async (req, res) => {
+    try {
+      if (!req.session.user) {
+        return res
+          .status(401)
+          .json({ success: false, message: "Please login first" });
+      }
 
-    // Check if item already in cart
-    const existingRes = await pool.query(
-      "SELECT id, quantity FROM cart WHERE user_id = $1 AND product_id = $2",
-      [userId, productId],
-    );
+      const { cartId, quantity } = req.body;
+      const userId = req.session.user.id;
+      const qty = parseInt(quantity) || 1;
 
-    let isNewItem = false;
+      if (qty <= 0) {
+        return res
+          .status(400)
+          .json({ success: false, message: "Quantity must be greater than 0" });
+      }
 
-    if (existingRes.rowCount > 0) {
-      // Update quantity
-      const newQty = existingRes.rows[0].quantity + qty;
-      if (newQty > productRes.rows[0].stock_quantity) {
+      // Verify cart item belongs to user
+      const cartRes = await pool.query(
+        "SELECT product_id FROM cart WHERE id = $1 AND user_id = $2",
+        [cartId, userId],
+      );
+
+      if (cartRes.rowCount === 0) {
+        return res
+          .status(404)
+          .json({ success: false, message: "Cart item not found" });
+      }
+
+      // Check stock
+      const productRes = await pool.query(
+        "SELECT stock_quantity FROM products WHERE id = $1",
+        [cartRes.rows[0].product_id],
+      );
+
+      if (qty > productRes.rows[0].stock_quantity) {
         return res
           .status(400)
           .json({
@@ -252,199 +580,21 @@ app.post("/cart/add", async (req, res) => {
             message: "Quantity exceeds available stock",
           });
       }
+
       await pool.query("UPDATE cart SET quantity = $1 WHERE id = $2", [
-        newQty,
-        existingRes.rows[0].id,
+        qty,
+        cartId,
       ]);
-      isNewItem = false;
-    } else {
-      // Insert new cart item
-      await pool.query(
-        "INSERT INTO cart (user_id, product_id, quantity) VALUES ($1, $2, $3)",
-        [userId, productId, qty],
-      );
-      isNewItem = true;
+
+      res.json({ success: true, message: "Cart updated" });
+    } catch (err) {
+      console.error("Update cart error", err);
+      res
+        .status(500)
+        .json({ success: false, message: "Failed to update cart" });
     }
-
-    res.json({ success: true, message: "Product added to cart", isNewItem });
-  } catch (err) {
-    console.error("Add to cart error", err);
-    res.status(500).json({ success: false, message: "Failed to add to cart" });
-  }
-});
-
-// Checkout - Create order
-app.post("/checkout", requireAuth, async (req, res) => {
-  const { deliveryAddress, phoneNumber, paymentMethod } = req.body;
-  const userId = req.session.user.id;
-  const allowedPaymentMethods = ["cod", "bkash", "nagad", "card", "bank"];
-
-  if (!deliveryAddress?.trim() || !phoneNumber?.trim() || !paymentMethod) {
-    return res
-      .status(400)
-      .json({ success: false, message: "Missing required fields" });
-  }
-
-  if (!allowedPaymentMethods.includes(paymentMethod)) {
-    return res
-      .status(400)
-      .json({ success: false, message: "Invalid payment method" });
-  }
-
-  const client = await pool.connect();
-  try {
-    await client.query("BEGIN");
-
-    const cartRes = await client.query(
-      `SELECT c.id, c.quantity, p.id AS product_id, p.farmer_id,
-                    p.price, p.stock_quantity
-             FROM cart c
-             JOIN products p ON c.product_id = p.id
-             WHERE c.user_id = $1
-             FOR UPDATE OF p`,
-      [userId],
-    );
-
-    if (cartRes.rowCount === 0) {
-      await client.query("ROLLBACK");
-      return res.status(400).json({ success: false, message: "Cart is empty" });
-    }
-
-    const cartItems = cartRes.rows;
-    for (const item of cartItems) {
-      if (!Number.isInteger(item.quantity) || item.quantity <= 0) {
-        await client.query("ROLLBACK");
-        return res
-          .status(400)
-          .json({ success: false, message: "Invalid cart quantity" });
-      }
-      if (item.quantity > item.stock_quantity) {
-        await client.query("ROLLBACK");
-        return res.status(400).json({
-          success: false,
-          message: `Insufficient stock for product ID ${item.product_id}`,
-        });
-      }
-    }
-
-    const subtotal = cartItems.reduce(
-      (sum, item) => sum + Number(item.price) * item.quantity,
-      0,
-    );
-    const deliveryFee = 50;
-    const totalWithDelivery = subtotal + deliveryFee;
-
-    const orderRes = await client.query(
-      `INSERT INTO orders
-             (user_id, total_price, delivery_address, status, farmer_id,
-              payment_method, is_paid, order_date)
-             VALUES ($1, $2, $3, $4, NULL, $5, $6, NOW())
-             RETURNING id`,
-      [
-        userId,
-        totalWithDelivery,
-        deliveryAddress.trim(),
-        "Pending",
-        paymentMethod,
-        false,
-      ],
-    );
-    const orderId = orderRes.rows[0].id;
-
-    for (const item of cartItems) {
-      await client.query(
-        `INSERT INTO order_items (order_id, product_id, quantity, price, subtotal)
-                 VALUES ($1, $2, $3, $4, $5)`,
-        [
-          orderId,
-          item.product_id,
-          item.quantity,
-          item.price,
-          Number(item.price) * item.quantity,
-        ],
-      );
-
-      await client.query(
-        `UPDATE products
-                 SET stock_quantity = stock_quantity - $1,
-                     updated_at = NOW()
-                 WHERE id = $2
-                   AND stock_quantity >= $1`,
-        [item.quantity, item.product_id],
-      );
-    }
-
-    await client.query(
-      "UPDATE users SET phone = $1, updated_at = NOW() WHERE id = $2",
-      [phoneNumber.trim(), userId],
-    );
-    await client.query("DELETE FROM cart WHERE user_id = $1", [userId]);
-
-    await client.query("COMMIT");
-    res.json({ success: true, message: "Order placed successfully", orderId });
-  } catch (err) {
-    await client.query("ROLLBACK");
-    console.error("Checkout error:", err);
-    res.status(500).json({ success: false, message: "Failed to place order" });
-  } finally {
-    client.release();
-  }
-});
-
-// Update cart item quantity
-app.post("/cart/update", async (req, res) => {
-  try {
-    if (!req.session.user) {
-      return res
-        .status(401)
-        .json({ success: false, message: "Please login first" });
-    }
-
-    const { cartId, quantity } = req.body;
-    const userId = req.session.user.id;
-    const qty = parseInt(quantity) || 1;
-
-    if (qty <= 0) {
-      return res
-        .status(400)
-        .json({ success: false, message: "Quantity must be greater than 0" });
-    }
-
-    // Verify cart item belongs to user
-    const cartRes = await pool.query(
-      "SELECT product_id FROM cart WHERE id = $1 AND user_id = $2",
-      [cartId, userId],
-    );
-
-    if (cartRes.rowCount === 0) {
-      return res
-        .status(404)
-        .json({ success: false, message: "Cart item not found" });
-    }
-
-    // Check stock
-    const productRes = await pool.query(
-      "SELECT stock_quantity FROM products WHERE id = $1",
-      [cartRes.rows[0].product_id],
-    );
-
-    if (qty > productRes.rows[0].stock_quantity) {
-      return res
-        .status(400)
-        .json({ success: false, message: "Quantity exceeds available stock" });
-    }
-
-    await pool.query("UPDATE cart SET quantity = $1 WHERE id = $2", [
-      qty,
-      cartId,
-    ]);
-
-    res.json({ success: true, message: "Cart updated" });
-  } catch (err) {
-    console.error("Update cart error", err);
-    res.status(500).json({ success: false, message: "Failed to update cart" });
-  }
-});
+  },
+);
 
 // Remove from cart
 app.delete("/cart/remove/:cartId", async (req, res) => {
@@ -722,160 +872,179 @@ app.get("/product/:id", async (req, res) => {
 });
 
 // Product rating submission
-app.post("/product/:id/rate", async (req, res) => {
-  try {
-    const userId = req.session.user?.id;
-    if (!userId) {
-      return res
-        .status(401)
-        .json({ success: false, message: "Please login to rate products" });
-    }
+app.post(
+  "/product/:id/rate",
+  [
+    body("rating")
+      .isInt({ min: 1, max: 5 })
+      .withMessage("Rating must be between 1 and 5"),
+  ],
+  handleValidationErrors,
+  async (req, res) => {
+    try {
+      const userId = req.session.user?.id;
+      if (!userId) {
+        return res
+          .status(401)
+          .json({ success: false, message: "Please login to rate products" });
+      }
 
-    const productId = parseInt(req.params.id, 10);
-    const rating = Number(req.body.rating);
+      const productId = parseInt(req.params.id, 10);
+      const rating = Number(req.body.rating);
 
-    if (!productId || isNaN(productId)) {
-      return res
-        .status(400)
-        .json({ success: false, message: "Invalid product" });
-    }
-    if (!rating || rating < 1 || rating > 5) {
-      return res
-        .status(400)
-        .json({ success: false, message: "Rating must be between 1 and 5" });
-    }
+      if (!productId || isNaN(productId)) {
+        return res
+          .status(400)
+          .json({ success: false, message: "Invalid product" });
+      }
+      if (!rating || rating < 1 || rating > 5) {
+        return res
+          .status(400)
+          .json({ success: false, message: "Rating must be between 1 and 5" });
+      }
 
-    // Ensure product exists and get farmer id
-    const prodRes = await pool.query(
-      "SELECT id, farmer_id FROM products WHERE id = $1",
-      [productId],
-    );
-    if (prodRes.rowCount === 0) {
-      return res
-        .status(404)
-        .json({ success: false, message: "Product not found" });
-    }
-    const farmerId = prodRes.rows[0].farmer_id;
-
-    // Upsert review (one per user per product)
-    const existingRes = await pool.query(
-      "SELECT id FROM reviews WHERE user_id = $1 AND product_id = $2",
-      [userId, productId],
-    );
-
-    if (existingRes.rowCount > 0) {
-      await pool.query(
-        "UPDATE reviews SET rating = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2",
-        [rating, existingRes.rows[0].id],
+      // Ensure product exists and get farmer id
+      const prodRes = await pool.query(
+        "SELECT id, farmer_id FROM products WHERE id = $1",
+        [productId],
       );
-    } else {
-      await pool.query(
-        "INSERT INTO reviews (user_id, product_id, farmer_id, rating, comment) VALUES ($1, $2, $3, $4, NULL)",
-        [userId, productId, farmerId, rating],
+      if (prodRes.rowCount === 0) {
+        return res
+          .status(404)
+          .json({ success: false, message: "Product not found" });
+      }
+      const farmerId = prodRes.rows[0].farmer_id;
+
+      // Upsert review (one per user per product)
+      const existingRes = await pool.query(
+        "SELECT id FROM reviews WHERE user_id = $1 AND product_id = $2",
+        [userId, productId],
       );
+
+      if (existingRes.rowCount > 0) {
+        await pool.query(
+          "UPDATE reviews SET rating = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2",
+          [rating, existingRes.rows[0].id],
+        );
+      } else {
+        await pool.query(
+          "INSERT INTO reviews (user_id, product_id, farmer_id, rating, comment) VALUES ($1, $2, $3, $4, NULL)",
+          [userId, productId, farmerId, rating],
+        );
+      }
+
+      // Recompute product rating
+      const aggProd = await pool.query(
+        "SELECT AVG(rating)::numeric(3,2) AS avg_rating, COUNT(*) AS total_reviews FROM reviews WHERE product_id = $1",
+        [productId],
+      );
+      const prodAvg = parseFloat(aggProd.rows[0].avg_rating) || 0;
+      const prodCount = parseInt(aggProd.rows[0].total_reviews, 10) || 0;
+
+      await pool.query(
+        "UPDATE products SET rating = $1, total_reviews = $2 WHERE id = $3",
+        [prodAvg, prodCount, productId],
+      );
+
+      // Recompute farmer rating (across all reviews tied to farmer)
+      const aggFarmer = await pool.query(
+        "SELECT AVG(rating)::numeric(3,2) AS avg_rating, COUNT(*) AS total_reviews FROM reviews WHERE farmer_id = $1",
+        [farmerId],
+      );
+      const farmerAvg = parseFloat(aggFarmer.rows[0].avg_rating) || 0;
+      const farmerCount = parseInt(aggFarmer.rows[0].total_reviews, 10) || 0;
+      await pool.query(
+        "UPDATE farmers SET rating = $1, total_reviews = $2 WHERE id = $3",
+        [farmerAvg, farmerCount, farmerId],
+      );
+
+      return res.json({
+        success: true,
+        rating: prodAvg,
+        totalReviews: prodCount,
+      });
+    } catch (err) {
+      console.error("Rate product error", err);
+      return res
+        .status(500)
+        .json({ success: false, message: "Failed to save rating" });
     }
-
-    // Recompute product rating
-    const aggProd = await pool.query(
-      "SELECT AVG(rating)::numeric(3,2) AS avg_rating, COUNT(*) AS total_reviews FROM reviews WHERE product_id = $1",
-      [productId],
-    );
-    const prodAvg = parseFloat(aggProd.rows[0].avg_rating) || 0;
-    const prodCount = parseInt(aggProd.rows[0].total_reviews, 10) || 0;
-
-    await pool.query(
-      "UPDATE products SET rating = $1, total_reviews = $2 WHERE id = $3",
-      [prodAvg, prodCount, productId],
-    );
-
-    // Recompute farmer rating (across all reviews tied to farmer)
-    const aggFarmer = await pool.query(
-      "SELECT AVG(rating)::numeric(3,2) AS avg_rating, COUNT(*) AS total_reviews FROM reviews WHERE farmer_id = $1",
-      [farmerId],
-    );
-    const farmerAvg = parseFloat(aggFarmer.rows[0].avg_rating) || 0;
-    const farmerCount = parseInt(aggFarmer.rows[0].total_reviews, 10) || 0;
-    await pool.query(
-      "UPDATE farmers SET rating = $1, total_reviews = $2 WHERE id = $3",
-      [farmerAvg, farmerCount, farmerId],
-    );
-
-    return res.json({
-      success: true,
-      rating: prodAvg,
-      totalReviews: prodCount,
-    });
-  } catch (err) {
-    console.error("Rate product error", err);
-    return res
-      .status(500)
-      .json({ success: false, message: "Failed to save rating" });
-  }
-});
+  },
+);
 
 // Comment on a product (requires existing rating by the same user)
-app.post("/product/:id/comment", async (req, res) => {
-  try {
-    const userId = req.session.user?.id;
-    if (!userId) {
+app.post(
+  "/product/:id/comment",
+  [
+    body("comment")
+      .trim()
+      .isLength({ min: 1, max: 1000 })
+      .withMessage("Comment must be 1-1000 characters"),
+  ],
+  handleValidationErrors,
+  async (req, res) => {
+    try {
+      const userId = req.session.user?.id;
+      if (!userId) {
+        return res
+          .status(401)
+          .json({ success: false, message: "Please login to comment" });
+      }
+
+      const productId = parseInt(req.params.id, 10);
+      const comment = (req.body.comment || "").trim();
+
+      if (!productId || isNaN(productId)) {
+        return res
+          .status(400)
+          .json({ success: false, message: "Invalid product" });
+      }
+      if (!comment) {
+        return res
+          .status(400)
+          .json({ success: false, message: "Comment cannot be empty" });
+      }
+
+      // Ensure product exists and get farmer id (not strictly needed for comment, but keeps parity)
+      const prodRes = await pool.query(
+        "SELECT id, farmer_id FROM products WHERE id = $1",
+        [productId],
+      );
+      if (prodRes.rowCount === 0) {
+        return res
+          .status(404)
+          .json({ success: false, message: "Product not found" });
+      }
+
+      // Require an existing review (rating) by this user
+      const existingRes = await pool.query(
+        "SELECT id FROM reviews WHERE user_id = $1 AND product_id = $2",
+        [userId, productId],
+      );
+
+      if (existingRes.rowCount === 0) {
+        return res
+          .status(400)
+          .json({
+            success: false,
+            message: "Please rate this product before commenting",
+          });
+      }
+
+      await pool.query(
+        "UPDATE reviews SET comment = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2",
+        [comment, existingRes.rows[0].id],
+      );
+
+      return res.json({ success: true });
+    } catch (err) {
+      console.error("Comment product error", err);
       return res
-        .status(401)
-        .json({ success: false, message: "Please login to comment" });
+        .status(500)
+        .json({ success: false, message: "Failed to save comment" });
     }
-
-    const productId = parseInt(req.params.id, 10);
-    const comment = (req.body.comment || "").trim();
-
-    if (!productId || isNaN(productId)) {
-      return res
-        .status(400)
-        .json({ success: false, message: "Invalid product" });
-    }
-    if (!comment) {
-      return res
-        .status(400)
-        .json({ success: false, message: "Comment cannot be empty" });
-    }
-
-    // Ensure product exists and get farmer id (not strictly needed for comment, but keeps parity)
-    const prodRes = await pool.query(
-      "SELECT id, farmer_id FROM products WHERE id = $1",
-      [productId],
-    );
-    if (prodRes.rowCount === 0) {
-      return res
-        .status(404)
-        .json({ success: false, message: "Product not found" });
-    }
-
-    // Require an existing review (rating) by this user
-    const existingRes = await pool.query(
-      "SELECT id FROM reviews WHERE user_id = $1 AND product_id = $2",
-      [userId, productId],
-    );
-
-    if (existingRes.rowCount === 0) {
-      return res
-        .status(400)
-        .json({
-          success: false,
-          message: "Please rate this product before commenting",
-        });
-    }
-
-    await pool.query(
-      "UPDATE reviews SET comment = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2",
-      [comment, existingRes.rows[0].id],
-    );
-
-    return res.json({ success: true });
-  } catch (err) {
-    console.error("Comment product error", err);
-    return res
-      .status(500)
-      .json({ success: false, message: "Failed to save comment" });
-  }
-});
+  },
+);
 
 // Delete comment from a product (requires existing rating by the same user)
 app.delete("/product/:id/comment", async (req, res) => {
@@ -1034,188 +1203,304 @@ app.get("/profile/edit", requireAuth, async (req, res) => {
 });
 
 // Edit profile (POST)
-app.post("/profile/edit", requireAuth, async (req, res) => {
-  const { name, phone, farm_name, district, address, farm_size } = req.body;
-  const client = await pool.connect();
-  try {
-    await client.query("BEGIN");
-    await client.query(
-      "UPDATE users SET name = $1, phone = $2, updated_at = NOW() WHERE id = $3",
-      [name, phone || null, req.session.user.id],
-    );
-
-    // If seller, update farmer profile as well
-    if (req.session.user.role === "seller") {
+app.post(
+  "/profile/edit",
+  requireAuth,
+  [
+    body("name")
+      .trim()
+      .isLength({ min: 2, max: 100 })
+      .withMessage("Name must be 2-100 characters"),
+    body("phone")
+      .optional({ values: "falsy" })
+      .isLength({ max: 20 })
+      .withMessage("Phone is too long"),
+    body("farm_name")
+      .optional({ values: "falsy" })
+      .isLength({ max: 255 })
+      .withMessage("Farm name is too long"),
+    body("district")
+      .optional({ values: "falsy" })
+      .isLength({ max: 100 })
+      .withMessage("District is too long"),
+    body("address")
+      .optional({ values: "falsy" })
+      .isLength({ max: 1000 })
+      .withMessage("Address is too long"),
+    body("farm_size")
+      .optional({ values: "falsy" })
+      .isFloat({ min: 0, max: 1000000 })
+      .withMessage("Farm size must be non-negative"),
+  ],
+  handleValidationErrors,
+  async (req, res) => {
+    const { name, phone, farm_name, district, address, farm_size } = req.body;
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
       await client.query(
-        "UPDATE farmers SET farm_name = $1, district = $2, address = $3, farm_size = $4, updated_at = NOW() WHERE user_id = $5",
-        [
-          farm_name || null,
-          district || null,
-          address || null,
-          farm_size ? parseFloat(farm_size) : null,
-          req.session.user.id,
-        ],
+        "UPDATE users SET name = $1, phone = $2, updated_at = NOW() WHERE id = $3",
+        [name, phone || null, req.session.user.id],
       );
-    }
 
-    await client.query("COMMIT");
-    // Update session name for header
-    req.session.user.name = name;
-    res.redirect("/profile");
-  } catch (err) {
-    await client.query("ROLLBACK");
-    console.error("Edit profile save error", err);
-    res.status(500).send("Failed to save profile");
-  } finally {
-    client.release();
-  }
-});
+      // If seller, update farmer profile as well
+      if (req.session.user.role === "seller") {
+        await client.query(
+          "UPDATE farmers SET farm_name = $1, district = $2, address = $3, farm_size = $4, updated_at = NOW() WHERE user_id = $5",
+          [
+            farm_name || null,
+            district || null,
+            address || null,
+            farm_size ? parseFloat(farm_size) : null,
+            req.session.user.id,
+          ],
+        );
+      }
+
+      await client.query("COMMIT");
+      // Update session name for header
+      req.session.user.name = name;
+      res.redirect("/profile");
+    } catch (err) {
+      await client.query("ROLLBACK");
+      console.error("Edit profile save error", err);
+      res.status(500).send("Failed to save profile");
+    } finally {
+      client.release();
+    }
+  },
+);
 
 // Register buyer
-app.post("/register", async (req, res) => {
-  const {
-    firstName,
-    lastName,
-    email,
-    phone,
-    password,
-    confirmPassword,
-    userType,
-  } = req.body;
+app.post(
+  "/register",
+  registrationLimiter,
+  [
+    body("firstName")
+      .trim()
+      .isLength({ min: 1, max: 50 })
+      .withMessage("First name must be 1-50 characters"),
+    body("lastName")
+      .trim()
+      .isLength({ min: 1, max: 50 })
+      .withMessage("Last name must be 1-50 characters"),
+    body("email")
+      .trim()
+      .isEmail()
+      .isLength({ max: 255 })
+      .normalizeEmail()
+      .withMessage("Valid email is required"),
+    body("phone")
+      .trim()
+      .isLength({ min: 7, max: 20 })
+      .withMessage("Valid phone number is required"),
+    body("password")
+      .isLength({ min: 8, max: 128 })
+      .matches(/[A-Za-z]/)
+      .matches(/[0-9]/)
+      .withMessage("Password must contain letters and numbers"),
+    body("confirmPassword")
+      .custom((value, { req }) => value === req.body.password)
+      .withMessage("Passwords do not match"),
+    body("userType").isIn(["buyer", "seller"]).withMessage("Invalid user type"),
+  ],
+  handleValidationErrors,
+  async (req, res) => {
+    const {
+      firstName,
+      lastName,
+      email,
+      phone,
+      password,
+      confirmPassword,
+      userType,
+    } = req.body;
 
-  if (password !== confirmPassword) {
-    return res.status(400).send("Passwords do not match");
-  }
-
-  const name = `${firstName ?? ""} ${lastName ?? ""}`.trim();
-  const role = userType === "seller" ? "seller" : "buyer";
-
-  try {
-    const hashedPassword = await bcrypt.hash(password, 10);
-    await pool.query(
-      `INSERT INTO users (name, email, password, phone, role, is_verified)
-             VALUES ($1, $2, $3, $4, $5, $6)`,
-      [name, email, hashedPassword, phone, role, false],
-    );
-    res.redirect("/login");
-  } catch (error) {
-    if (error.code === "23505") {
-      return res.status(400).send("Email already registered");
+    if (password !== confirmPassword) {
+      return res.status(400).send("Passwords do not match");
     }
-    console.error("Registration error", error);
-    res.status(500).send("Registration failed");
-  }
-});
+
+    const name = `${firstName ?? ""} ${lastName ?? ""}`.trim();
+    const role = userType === "seller" ? "seller" : "buyer";
+
+    try {
+      const hashedPassword = await bcrypt.hash(password, 10);
+      await pool.query(
+        `INSERT INTO users (name, email, password, phone, role, is_verified)
+             VALUES ($1, $2, $3, $4, $5, $6)`,
+        [name, email, hashedPassword, phone, role, false],
+      );
+      res.redirect("/login");
+    } catch (error) {
+      if (error.code === "23505") {
+        return res.status(400).send("Email already registered");
+      }
+      console.error("Registration error", error);
+      res.status(500).send("Registration failed");
+    }
+  },
+);
 
 // Register seller & create farmer profile
-app.post("/create-shop", requireSeller, async (req, res) => {
-  const {
-    farmName,
-    address,
-    district,
-    farmSize,
-    products,
-    experience,
-    bankName,
-    accountNumber,
-    accountName,
-    mobileBanking,
-    mobileNumber,
-  } = req.body;
-  const sizeNumber = farmSize ? parseFloat(farmSize) : null;
+app.post(
+  "/create-shop",
+  requireSeller,
+  [
+    body("farmName")
+      .trim()
+      .isLength({ min: 2, max: 255 })
+      .withMessage("Farm name must be 2-255 characters"),
+    body("address")
+      .trim()
+      .isLength({ min: 5, max: 1000 })
+      .withMessage("Address must be 5-1000 characters"),
+    body("district")
+      .trim()
+      .isLength({ min: 2, max: 100 })
+      .withMessage("District must be 2-100 characters"),
+    body("farmSize")
+      .optional({ values: "falsy" })
+      .isFloat({ min: 0, max: 1000000 })
+      .withMessage("Farm size must be non-negative"),
+    body("experience")
+      .optional({ values: "falsy" })
+      .isLength({ max: 50 })
+      .withMessage("Experience is too long"),
+    body("accountNumber")
+      .optional({ values: "falsy" })
+      .isLength({ max: 100 })
+      .withMessage("Account number is too long"),
+    body("mobileNumber")
+      .optional({ values: "falsy" })
+      .isLength({ max: 20 })
+      .withMessage("Mobile number is too long"),
+  ],
+  handleValidationErrors,
+  async (req, res) => {
+    const {
+      farmName,
+      address,
+      district,
+      farmSize,
+      products,
+      experience,
+      bankName,
+      accountNumber,
+      accountName,
+      mobileBanking,
+      mobileNumber,
+    } = req.body;
+    const sizeNumber = farmSize ? parseFloat(farmSize) : null;
 
-  // Handle multiple product selections (checkboxes use products[])
-  const productValues = products ?? req.body["products[]"];
-  const productsString = Array.isArray(productValues)
-    ? productValues.join(", ")
-    : productValues || null;
+    // Handle multiple product selections (checkboxes use products[])
+    const productValues = products ?? req.body["products[]"];
+    const productsString = Array.isArray(productValues)
+      ? productValues.join(", ")
+      : productValues || null;
 
-  const client = await pool.connect();
-  try {
-    await client.query("BEGIN");
-    const userId = req.session.user.id;
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      const userId = req.session.user.id;
 
-    // Prevent duplicate shop creation for the same seller
-    const exists = await client.query(
-      "SELECT 1 FROM farmers WHERE user_id = $1 LIMIT 1",
-      [userId],
-    );
-    if (exists.rowCount > 0) {
-      await client.query("ROLLBACK");
-      return res.redirect("/");
-    }
+      // Prevent duplicate shop creation for the same seller
+      const exists = await client.query(
+        "SELECT 1 FROM farmers WHERE user_id = $1 LIMIT 1",
+        [userId],
+      );
+      if (exists.rowCount > 0) {
+        await client.query("ROLLBACK");
+        return res.redirect("/");
+      }
 
-    await client.query(
-      `INSERT INTO farmers (user_id, farm_name, location, district, address, farm_size, products, experience, bank_name, account_number, account_holder_name, mobile_banking_provider, mobile_banking_number, is_verified)
+      await client.query(
+        `INSERT INTO farmers (user_id, farm_name, location, district, address, farm_size, products, experience, bank_name, account_number, account_holder_name, mobile_banking_provider, mobile_banking_number, is_verified)
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
-      [
-        userId,
-        farmName,
-        district,
-        district,
-        address,
-        sizeNumber,
-        productsString,
-        experience,
-        bankName,
-        accountNumber,
-        accountName,
-        mobileBanking,
-        mobileNumber,
-        false,
-      ],
-    );
+        [
+          userId,
+          farmName,
+          district,
+          district,
+          address,
+          sizeNumber,
+          productsString,
+          experience,
+          bankName,
+          accountNumber,
+          accountName,
+          mobileBanking,
+          mobileNumber,
+          false,
+        ],
+      );
 
-    await client.query("COMMIT");
-    res.redirect("/profile");
-  } catch (error) {
-    await client.query("ROLLBACK");
-    console.error("Create shop error", error);
-    res.status(500).send("Create shop failed");
-  } finally {
-    client.release();
-  }
-});
+      await client.query("COMMIT");
+      res.redirect("/profile");
+    } catch (error) {
+      await client.query("ROLLBACK");
+      console.error("Create shop error", error);
+      res.status(500).send("Create shop failed");
+    } finally {
+      client.release();
+    }
+  },
+);
 
 // Login handler (buyers and sellers)
-app.post("/login", async (req, res) => {
-  const { email, password } = req.body;
-  try {
-    const result = await pool.query(
-      "SELECT id, name, email, password, role FROM users WHERE email = $1",
-      [email],
-    );
-    if (result.rowCount === 0) {
-      return res.status(401).send("Invalid email or password");
-    }
-    const user = result.rows[0];
-    const ok = await bcrypt.compare(password, user.password);
-    if (!ok) {
-      return res.status(401).send("Invalid email or password");
-    }
-    // Save minimal user in session
-    req.session.user = {
-      id: user.id,
-      name: user.name,
-      email: user.email,
-      role: user.role,
-    };
-    // If seller and no farmer profile yet, send to create shop
-    if (user.role === "seller") {
-      const farmerRes = await pool.query(
-        "SELECT id FROM farmers WHERE user_id = $1",
-        [user.id],
+app.post(
+  "/login",
+  loginLimiter,
+  [
+    body("email")
+      .trim()
+      .isEmail()
+      .isLength({ max: 255 })
+      .normalizeEmail()
+      .withMessage("Valid email is required"),
+    body("password")
+      .isLength({ min: 1, max: 128 })
+      .withMessage("Password is required"),
+  ],
+  handleValidationErrors,
+  async (req, res) => {
+    const { email, password } = req.body;
+    try {
+      const result = await pool.query(
+        "SELECT id, name, email, password, role FROM users WHERE email = $1",
+        [email],
       );
-      if (farmerRes.rowCount === 0) {
-        return res.redirect("/create-shop");
+      if (result.rowCount === 0) {
+        return res.status(401).send("Invalid email or password");
       }
+      const user = result.rows[0];
+      const ok = await bcrypt.compare(password, user.password);
+      if (!ok) {
+        return res.status(401).send("Invalid email or password");
+      }
+      // Save minimal user in session
+      req.session.user = {
+        id: user.id,
+        name: user.name,
+        email: user.email,
+        role: user.role,
+      };
+      // If seller and no farmer profile yet, send to create shop
+      if (user.role === "seller") {
+        const farmerRes = await pool.query(
+          "SELECT id FROM farmers WHERE user_id = $1",
+          [user.id],
+        );
+        if (farmerRes.rowCount === 0) {
+          return res.redirect("/create-shop");
+        }
+      }
+      res.redirect("/");
+    } catch (err) {
+      console.error("Login error", err);
+      res.status(500).send("Login failed");
     }
-    res.redirect("/");
-  } catch (err) {
-    console.error("Login error", err);
-    res.status(500).send("Login failed");
-  }
-});
+  },
+);
 
 // Auth middlewares
 function requireAuth(req, res, next) {
@@ -1289,40 +1574,62 @@ app.get("/edit-farm", requireSeller, async (req, res) => {
   }
 });
 
-app.post("/edit-farm", requireSeller, async (req, res) => {
-  const {
-    farmName,
-    location,
-    district,
-    address,
-    farmSize,
-    products,
-    experience,
-    bankName,
-    accountNumber,
-    accountName,
-    mobileBanking,
-    mobileNumber,
-  } = req.body;
+app.post(
+  "/edit-farm",
+  requireSeller,
+  [
+    body("farmName")
+      .trim()
+      .isLength({ min: 2, max: 255 })
+      .withMessage("Farm name must be 2-255 characters"),
+    body("address")
+      .optional({ values: "falsy" })
+      .isLength({ max: 1000 })
+      .withMessage("Address is too long"),
+    body("district")
+      .optional({ values: "falsy" })
+      .isLength({ max: 100 })
+      .withMessage("District is too long"),
+    body("farmSize")
+      .optional({ values: "falsy" })
+      .isFloat({ min: 0, max: 1000000 })
+      .withMessage("Farm size must be non-negative"),
+  ],
+  handleValidationErrors,
+  async (req, res) => {
+    const {
+      farmName,
+      location,
+      district,
+      address,
+      farmSize,
+      products,
+      experience,
+      bankName,
+      accountNumber,
+      accountName,
+      mobileBanking,
+      mobileNumber,
+    } = req.body;
 
-  const sizeNumber = farmSize ? parseFloat(farmSize) : null;
-  const productValues = products ?? req.body["products[]"];
-  const productsString = Array.isArray(productValues)
-    ? productValues.join(", ")
-    : productValues || null;
+    const sizeNumber = farmSize ? parseFloat(farmSize) : null;
+    const productValues = products ?? req.body["products[]"];
+    const productsString = Array.isArray(productValues)
+      ? productValues.join(", ")
+      : productValues || null;
 
-  try {
-    const userId = req.session.user.id;
-    const exists = await pool.query(
-      "SELECT id FROM farmers WHERE user_id = $1",
-      [userId],
-    );
-    if (exists.rowCount === 0) {
-      return res.redirect("/create-shop");
-    }
+    try {
+      const userId = req.session.user.id;
+      const exists = await pool.query(
+        "SELECT id FROM farmers WHERE user_id = $1",
+        [userId],
+      );
+      if (exists.rowCount === 0) {
+        return res.redirect("/create-shop");
+      }
 
-    await pool.query(
-      `UPDATE farmers
+      await pool.query(
+        `UPDATE farmers
              SET farm_name = $1,
                  location = $2,
                  district = $3,
@@ -1337,34 +1644,64 @@ app.post("/edit-farm", requireSeller, async (req, res) => {
                  mobile_banking_number = $12,
                  updated_at = NOW()
              WHERE user_id = $13`,
-      [
-        farmName,
-        location,
-        district,
-        address,
-        sizeNumber,
-        productsString,
-        experience,
-        bankName,
-        accountNumber,
-        accountName,
-        mobileBanking,
-        mobileNumber,
-        userId,
-      ],
-    );
+        [
+          farmName,
+          location,
+          district,
+          address,
+          sizeNumber,
+          productsString,
+          experience,
+          bankName,
+          accountNumber,
+          accountName,
+          mobileBanking,
+          mobileNumber,
+          userId,
+        ],
+      );
 
-    res.redirect("/my-farm");
-  } catch (err) {
-    console.error("Edit farm save error", err);
-    res.status(500).send("Failed to update farm");
-  }
-});
+      res.redirect("/my-farm");
+    } catch (err) {
+      console.error("Edit farm save error", err);
+      res.status(500).send("Failed to update farm");
+    }
+  },
+);
 
 app.post(
   "/add-product",
   requireSeller,
   upload.single("image_file"),
+  [
+    body("name")
+      .trim()
+      .isLength({ min: 2, max: 255 })
+      .withMessage("Product name must be 2-255 characters"),
+    body("description")
+      .optional({ values: "falsy" })
+      .isLength({ max: 3000 })
+      .withMessage("Description is too long"),
+    body("category")
+      .optional({ values: "falsy" })
+      .isLength({ max: 100 })
+      .withMessage("Category is too long"),
+    body("unit")
+      .optional({ values: "falsy" })
+      .isLength({ max: 50 })
+      .withMessage("Unit is too long"),
+    body("price")
+      .isFloat({ min: 0.01, max: 10000000 })
+      .withMessage("Price must be positive"),
+    body("stock_quantity")
+      .isInt({ min: 0, max: 100000000 })
+      .withMessage("Stock must be non-negative"),
+    body("image_url")
+      .optional({ values: "falsy" })
+      .isURL({ protocols: ["http", "https"], require_protocol: true })
+      .withMessage("Image URL must be a valid HTTP(S) URL"),
+  ],
+  handleValidationErrors,
   async (req, res) => {
     const {
       name,
@@ -1503,6 +1840,40 @@ app.get("/my-orders", requireAuth, async (req, res) => {
     console.error("My orders error", err);
     res.status(500).send("Failed to load orders");
   }
+});
+
+app.use((error, req, res, next) => {
+  if (req.file?.path) {
+    import("node:fs/promises").then(({ unlink }) =>
+      unlink(req.file.path).catch(() => {}),
+    );
+  }
+
+  console.error("Unhandled application error:", error);
+
+  if (error instanceof multer.MulterError) {
+    if (error.code === "LIMIT_FILE_SIZE") {
+      return res
+        .status(400)
+        .send("Upload is too large. Maximum file size is 5 MB.");
+    }
+    if (error.code === "LIMIT_UNEXPECTED_FILE") {
+      return res
+        .status(400)
+        .send("Only JPG, PNG, and WebP image uploads are allowed.");
+    }
+  }
+
+  const status = error.status >= 400 && error.status < 500 ? error.status : 500;
+  if (req.accepts(["html", "json"]) === "json") {
+    return res.status(status).json({
+      success: false,
+      message: status === 500 ? "Internal server error" : error.message,
+    });
+  }
+  return res
+    .status(status)
+    .send(status === 500 ? "Internal server error" : error.message);
 });
 
 // Initialize database and start server
