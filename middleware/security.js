@@ -46,14 +46,26 @@ export const registrationLimiter = rateLimit({
 
 export function originProtection(req, res, next) {
   if (!["POST", "PUT", "PATCH", "DELETE"].includes(req.method)) return next();
+  if (!appConfig.isProduction) return next();
 
   const origin = req.get("origin");
   if (!origin) return next();
 
   try {
-    const originHost = new URL(origin).host;
-    const requestHost = req.get("x-forwarded-host") || req.get("host");
-    if (originHost !== requestHost) {
+    const originUrl = new URL(origin);
+    const originHost = originUrl.host.toLowerCase();
+    const requestHost = (req.get("host") || "").toLowerCase();
+
+    const allowedHosts = new Set(
+      [
+        "localhost:3000",
+        "127.0.0.1:3000",
+        requestHost,
+        process.env.APP_HOST?.toLowerCase(),
+      ].filter(Boolean),
+    );
+
+    if (!allowedHosts.has(originHost)) {
       return res
         .status(403)
         .json({ success: false, message: "Request origin is not allowed" });
