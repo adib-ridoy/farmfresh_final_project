@@ -269,12 +269,8 @@ app.get("/register", (req, res) => {
   res.render("register.ejs");
 });
 // View cart
-app.get("/cart", async (req, res) => {
+app.get("/cart", requireAuth, async (req, res) => {
   try {
-    if (!req.session.user) {
-      return res.redirect("/login");
-    }
-
     const cartRes = await pool.query(
       `SELECT c.id, c.quantity, p.id as product_id, p.name, p.price, p.unit, p.image_url, p.stock_quantity,
                     f.farm_name, f.id as farmer_id
@@ -308,6 +304,7 @@ app.get("/cart", async (req, res) => {
 // Add to cart
 app.post(
   "/cart/add",
+  requireAuthApi,
   [
     body("productId")
       .isInt({ min: 1 })
@@ -320,12 +317,6 @@ app.post(
   handleValidationErrors,
   async (req, res) => {
     try {
-      if (!req.session.user) {
-        return res
-          .status(401)
-          .json({ success: false, message: "Please login first" });
-      }
-
       const { productId, quantity } = req.body;
       const userId = req.session.user.id;
       const qty = parseInt(quantity) || 1;
@@ -360,12 +351,10 @@ app.post(
         // Update quantity
         const newQty = existingRes.rows[0].quantity + qty;
         if (newQty > productRes.rows[0].stock_quantity) {
-          return res
-            .status(400)
-            .json({
-              success: false,
-              message: "Quantity exceeds available stock",
-            });
+          return res.status(400).json({
+            success: false,
+            message: "Quantity exceeds available stock",
+          });
         }
         await pool.query("UPDATE cart SET quantity = $1 WHERE id = $2", [
           newQty,
@@ -529,6 +518,7 @@ app.post(
 // Update cart item quantity
 app.post(
   "/cart/update",
+  requireAuthApi,
   [
     body("cartId").isInt({ min: 1 }).withMessage("Valid cart ID is required"),
     body("quantity")
@@ -538,12 +528,6 @@ app.post(
   handleValidationErrors,
   async (req, res) => {
     try {
-      if (!req.session.user) {
-        return res
-          .status(401)
-          .json({ success: false, message: "Please login first" });
-      }
-
       const { cartId, quantity } = req.body;
       const userId = req.session.user.id;
       const qty = parseInt(quantity) || 1;
@@ -573,12 +557,10 @@ app.post(
       );
 
       if (qty > productRes.rows[0].stock_quantity) {
-        return res
-          .status(400)
-          .json({
-            success: false,
-            message: "Quantity exceeds available stock",
-          });
+        return res.status(400).json({
+          success: false,
+          message: "Quantity exceeds available stock",
+        });
       }
 
       await pool.query("UPDATE cart SET quantity = $1 WHERE id = $2", [
@@ -597,14 +579,8 @@ app.post(
 );
 
 // Remove from cart
-app.delete("/cart/remove/:cartId", async (req, res) => {
+app.delete("/cart/remove/:cartId", requireAuthApi, async (req, res) => {
   try {
-    if (!req.session.user) {
-      return res
-        .status(401)
-        .json({ success: false, message: "Please login first" });
-    }
-
     const { cartId } = req.params;
     const userId = req.session.user.id;
 
@@ -874,6 +850,7 @@ app.get("/product/:id", async (req, res) => {
 // Product rating submission
 app.post(
   "/product/:id/rate",
+  requireAuthApi,
   [
     body("rating")
       .isInt({ min: 1, max: 5 })
@@ -882,13 +859,7 @@ app.post(
   handleValidationErrors,
   async (req, res) => {
     try {
-      const userId = req.session.user?.id;
-      if (!userId) {
-        return res
-          .status(401)
-          .json({ success: false, message: "Please login to rate products" });
-      }
-
+      const userId = req.session.user.id;
       const productId = parseInt(req.params.id, 10);
       const rating = Number(req.body.rating);
 
@@ -975,6 +946,7 @@ app.post(
 // Comment on a product (requires existing rating by the same user)
 app.post(
   "/product/:id/comment",
+  requireAuthApi,
   [
     body("comment")
       .trim()
@@ -984,13 +956,7 @@ app.post(
   handleValidationErrors,
   async (req, res) => {
     try {
-      const userId = req.session.user?.id;
-      if (!userId) {
-        return res
-          .status(401)
-          .json({ success: false, message: "Please login to comment" });
-      }
-
+      const userId = req.session.user.id;
       const productId = parseInt(req.params.id, 10);
       const comment = (req.body.comment || "").trim();
 
@@ -1023,12 +989,10 @@ app.post(
       );
 
       if (existingRes.rowCount === 0) {
-        return res
-          .status(400)
-          .json({
-            success: false,
-            message: "Please rate this product before commenting",
-          });
+        return res.status(400).json({
+          success: false,
+          message: "Please rate this product before commenting",
+        });
       }
 
       await pool.query(
@@ -1047,15 +1011,9 @@ app.post(
 );
 
 // Delete comment from a product (requires existing rating by the same user)
-app.delete("/product/:id/comment", async (req, res) => {
+app.delete("/product/:id/comment", requireAuthApi, async (req, res) => {
   try {
-    const userId = req.session.user?.id;
-    if (!userId) {
-      return res
-        .status(401)
-        .json({ success: false, message: "Please login to delete comment" });
-    }
-
+    const userId = req.session.user.id;
     const productId = parseInt(req.params.id, 10);
 
     if (!productId || isNaN(productId)) {
@@ -1502,9 +1460,18 @@ app.post(
   },
 );
 
-// Auth middlewares
+// Shared authentication middleware
 function requireAuth(req, res, next) {
   if (!req.session.user) return res.redirect("/login");
+  next();
+}
+
+function requireAuthApi(req, res, next) {
+  if (!req.session.user) {
+    return res
+      .status(401)
+      .json({ success: false, message: "Authentication required" });
+  }
   next();
 }
 
@@ -1752,7 +1719,7 @@ app.post(
 );
 
 // Seller Orders (orders placed to seller's products)
-app.get("/seller/orders", requireAuth, async (req, res) => {
+app.get("/seller/orders", requireSeller, async (req, res) => {
   try {
     const userId = req.session.user.id;
 
