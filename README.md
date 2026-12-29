@@ -96,3 +96,7 @@ Set `NODE_ENV=production`, use HTTPS, generate a strong `SESSION_SECRET`, set Po
 ## Test Accounts
 
 Verification scripts create isolated test records with `@example.test` addresses and should not be used against a production database.
+
+## Continuous Integration
+
+GitHub Actions runs `.github/workflows/ci.yml` on pushes and pull requests to `main`. It validates JavaScript syntax, initializes PostgreSQL `farmfresh_test`, runs Vitest/Supertest integration tests, audits production dependencies, and validates Docker Compose configuration.
