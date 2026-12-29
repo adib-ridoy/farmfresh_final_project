@@ -23,6 +23,9 @@
                 <div class="order-header" style="display:flex; justify-content:space-between; align-items:center;">
                   <div>
                     <strong>Order #<%= order.id %></strong>
+                    <% if (order.auction_id) { %>
+                      <div style="margin-top:6px;"><span class="badge badge-verified">Auction Win</span> <a href="/auction/<%= order.auction_id %>" style="color:#2ecc71;">View auction</a></div>
+                    <% } %>
                     <div style="color:#666;">Placed: <%= new Date(order.order_date).toLocaleString() %></div>
                     <% if (order.delivery_date) { %>
                       <div style="color:#666;">Delivery: <%= new Date(order.delivery_date).toLocaleString() %></div>

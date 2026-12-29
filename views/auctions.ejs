@@ -1,0 +1,39 @@
+<%- include("partials/header.ejs") %>
+<section class="cart-page">
+  <div class="container">
+    <h1 class="page-title">Live Auctions</h1>
+    <div style="display:flex; gap:10px; margin-bottom:20px;">
+      <a class="btn btn-outline" href="/auctions">All</a>
+      <a class="btn btn-outline" href="/auctions?status=scheduled">Upcoming</a>
+      <a class="btn btn-outline" href="/auctions?status=live">Live</a>
+      <a class="btn btn-outline" href="/auctions?status=ended">Ended</a>
+      <% if (user?.role === 'seller') { %>
+        <a class="btn btn-primary" href="/create-auction">Create Auction</a>
+        <a class="btn btn-outline" href="/seller/auctions">My Auctions</a>
+      <% } %>
+    </div>
+    <% if (!auctions || auctions.length === 0) { %>
+      <p>No auctions available.</p>
+    <% } else { %>
+      <div class="product-grid">
+        <% auctions.forEach(a => { %>
+          <article class="product-card">
+            <div class="product-image">
+              <img src="<%= a.image_url || '/uploads/default-product.png' %>" alt="<%= a.title %>">
+              <span class="badge badge-verified"><%= a.status %></span>
+            </div>
+            <div class="product-info">
+              <h3><a href="/auction/<%= a.id %>"><%= a.title %></a></h3>
+              <p>by <%= a.farm_name %></p>
+              <p>Quantity: <%= a.quantity %> <%= a.unit %></p>
+              <p>Current bid: ৳<%= a.current_bid || a.starting_price %></p>
+              <p>Ends: <%= new Date(a.ends_at).toLocaleString() %></p>
+              <a class="btn btn-primary btn-block" href="/auction/<%= a.id %>">View Auction</a>
+            </div>
+          </article>
+        <% }) %>
+      </div>
+    <% } %>
+  </div>
+</section>
+<%- include("partials/footer.ejs") %>

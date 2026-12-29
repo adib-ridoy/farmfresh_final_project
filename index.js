@@ -1,4 +1,6 @@
 import express from "express";
+import http from "node:http";
+import { Server as SocketServer } from "socket.io";
 import bcrypt from "bcryptjs";
 import passport from "passport";
 import { Strategy as GoogleStrategy } from "passport-google-oauth2";
@@ -14,9 +16,32 @@ import catalogRoutes from "./routes/catalog.routes.js";
 import accountRoutes from "./routes/account.routes.js";
 import sellerRoutes from "./routes/seller.routes.js";
 import authRoutes from "./routes/auth.routes.js";
+import auctionRoutes from "./routes/auction.routes.js";
+import { runAuctionLifecycle } from "./models/auction.repository.js";
 
 const app = express();
 const port = appConfig.port;
+const httpServer = http.createServer(app);
+const io = new SocketServer(httpServer, {
+  cors: appConfig.isProduction ? false : { origin: true, credentials: true },
+});
+app.locals.io = io;
+
+io.on("connection", (socket) => {
+  socket.on("auction:join", (auctionId) => {
+    const parsedId = parseInt(auctionId, 10);
+    if (Number.isInteger(parsedId) && parsedId > 0) {
+      socket.join(`auction:${parsedId}`);
+      socket.emit("auction:joined", { auctionId: parsedId });
+    }
+  });
+  socket.on("auction:leave", (auctionId) => {
+    const parsedId = parseInt(auctionId, 10);
+    if (Number.isInteger(parsedId) && parsedId > 0) {
+      socket.leave(`auction:${parsedId}`);
+    }
+  });
+});
 
 app.set("view engine", "ejs");
 app.set("views", "views");
@@ -162,6 +187,7 @@ app.use(catalogRoutes);
 app.use(accountRoutes);
 app.use(sellerRoutes);
 app.use(authRoutes);
+app.use(auctionRoutes);
 
 app.use(notFoundHandler);
 app.use(errorHandler);
@@ -170,17 +196,32 @@ export { app };
 
 let server;
 
+let auctionLifecycleTimer;
+
 export async function startServer() {
   await initializeDatabase();
   console.log("Database initialized");
-  server = app.listen(port, () => {
+  server = httpServer.listen(port, () => {
     console.log(`Server running on http://localhost:${port}`);
   });
+
+  const runLifecycle = async () => {
+    try {
+      await runAuctionLifecycle();
+    } catch (error) {
+      console.error("Auction lifecycle error:", error);
+    }
+  };
+  await runLifecycle();
+  auctionLifecycleTimer = setInterval(runLifecycle, 5000);
+  auctionLifecycleTimer.unref?.();
+
   return server;
 }
 
 async function shutdown(signal) {
   console.log(JSON.stringify({ level: "info", event: "shutdown", signal }));
+  if (auctionLifecycleTimer) clearInterval(auctionLifecycleTimer);
   if (server) {
     await new Promise((resolve) => server.close(resolve));
   }

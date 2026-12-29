@@ -1,0 +1,85 @@
+<%- include("partials/header.ejs") %>
+<section class="cart-page">
+  <div class="container">
+    <h1><%= auction.title %></h1>
+    <p>Status: <strong id="auctionStatus"><%= auction.status %></strong></p>
+    <p>Quantity: <%= auction.quantity %> <%= auction.unit %></p>
+    <p>Current bid: ৳<strong id="currentBid"><%= auction.current_bid || auction.starting_price %></strong></p>
+    <p>Highest bidder: <span id="highestBidder"><%= auction.highest_bidder_name || 'No bids yet' %></span></p>
+    <p>Ends: <%= new Date(auction.ends_at).toLocaleString() %></p>
+
+    <% if (user && auction.status === 'live') { %>
+      <form id="bidForm" style="margin:20px 0;">
+        <input id="bidAmount" type="number" min="<%= Number(auction.current_bid || auction.starting_price) + Number(auction.minimum_increment) %>" step="<%= auction.minimum_increment %>" required>
+        <button class="btn btn-primary" type="submit">Place Bid</button>
+      </form>
+    <% } %>
+
+    <% if (user && auction.status === 'ended' && auction.winner_id === user.id) { %>
+      <form id="settleForm" style="margin:20px 0;">
+        <input name="deliveryAddress" placeholder="Delivery address" required>
+        <select name="paymentMethod" required><option value="cod">Cash on Delivery</option><option value="bkash">bKash</option><option value="nagad">Nagad</option><option value="card">Card</option><option value="bank">Bank</option></select>
+        <button class="btn btn-primary" type="submit">Create Winning Order</button>
+      </form>
+    <% } %>
+
+    <div style="display:grid; grid-template-columns:1fr 1fr; gap:20px;">
+      <section>
+        <h2>Bid History</h2>
+        <div id="bidHistory"><% bids.forEach(b => { %><p><strong><%= b.bidder_name %></strong>: ৳<%= b.bid_amount %></p><% }) %></div>
+      </section>
+      <section>
+        <h2>Auction Chat</h2>
+        <div id="chatMessages" style="max-height:300px; overflow:auto;"><% messages.forEach(m => { %><p><strong><%= m.user_name %></strong>: <%= m.message %></p><% }) %></div>
+        <% if (user) { %>
+          <form id="chatForm"><input id="chatInput" maxlength="500" required><button class="btn btn-outline" type="submit">Send</button></form>
+        <% } else { %><p><a href="/login">Login</a> to chat.</p><% } %>
+      </section>
+    </div>
+  </div>
+</section>
+<script src="/socket.io/socket.io.js"></script>
+<script>
+const socket = io();
+socket.emit('auction:join', <%= auction.id %>);
+socket.on('bid:update', data => {
+  if (data.auctionId !== <%= auction.id %>) return;
+  document.getElementById('currentBid').textContent = data.bidAmount;
+  document.getElementById('highestBidder').textContent = data.bidderName;
+});
+socket.on('chat:update', data => {
+  if (data.auctionId !== <%= auction.id %>) return;
+  const p = document.createElement('p');
+  const strong = document.createElement('strong');
+  strong.textContent = data.userName;
+  p.appendChild(strong);
+  p.append(`: ${data.message}`);
+  document.getElementById('chatMessages').appendChild(p);
+});
+
+const bidForm = document.getElementById('bidForm');
+if (bidForm) bidForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  const response = await fetch('/auction/<%= auction.id %>/bid', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({bidAmount:document.getElementById('bidAmount').value}) });
+  const data = await response.json();
+  if (!response.ok) alert(data.message);
+});
+const chatForm = document.getElementById('chatForm');
+if (chatForm) chatForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  const response = await fetch('/auction/<%= auction.id %>/message', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({message:document.getElementById('chatInput').value}) });
+  const data = await response.json();
+  if (response.ok) document.getElementById('chatInput').value='';
+  else alert(data.message);
+});
+const settleForm = document.getElementById('settleForm');
+if (settleForm) settleForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  const form = new FormData(settleForm);
+  const response = await fetch('/auction/<%= auction.id %>/settle', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(Object.fromEntries(form)) });
+  const data = await response.json();
+  if (response.ok) window.location='/my-orders';
+  else alert(data.message);
+});
+</script>
+<%- include("partials/footer.ejs") %>

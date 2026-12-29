@@ -33,6 +33,25 @@ export const loginLimiter = rateLimit({
   },
 });
 
+export const auctionBidLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 10,
+  standardHeaders: "draft-7",
+  legacyHeaders: false,
+  message: { success: false, message: "Too many bids. Try again later." },
+});
+
+export const auctionChatLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 20,
+  standardHeaders: "draft-7",
+  legacyHeaders: false,
+  message: {
+    success: false,
+    message: "Too many chat messages. Try again later.",
+  },
+});
+
 export const registrationLimiter = rateLimit({
   windowMs: 60 * 60 * 1000,
   limit: 10,

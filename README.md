@@ -93,6 +93,10 @@ Phase 3 security controls include Helmet headers, secure session settings, login
 
 Set `NODE_ENV=production`, use HTTPS, generate a strong `SESSION_SECRET`, set PostgreSQL SSL credentials when required, configure the deployed Google OAuth callback, and restrict database access to the application host.
 
+## Auctions
+
+Farmers can create and manage auctions from `/create-auction` and `/seller/auctions`. Auctions automatically transition to live and ended status, accept atomic bids, support auction chat through Socket.IO, and convert winning bids into orders in My Orders.
+
 ## Test Accounts
 
 Verification scripts create isolated test records with `@example.test` addresses and should not be used against a production database.

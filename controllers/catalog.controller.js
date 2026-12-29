@@ -1,13 +1,24 @@
 import { appConfig } from "../config/app.js";
 import * as catalog from "../models/catalog.repository.js";
+import * as auctions from "../models/auction.repository.js";
 
 export async function home(req, res) {
   try {
-    const result = await catalog.findLatestProducts(8);
-    res.render("index.ejs", { products: result.rows });
+    await auctions.runAuctionLifecycle();
+    const [result, auctionResult] = await Promise.all([
+      catalog.findLatestProducts(8),
+      auctions.findAuctions(null),
+    ]);
+    const liveAndUpcoming = auctionResult.rows
+      .filter((auction) => ["live", "scheduled"].includes(auction.status))
+      .slice(0, 6);
+    res.render("index.ejs", {
+      products: result.rows,
+      auctions: liveAndUpcoming,
+    });
   } catch (err) {
     console.error("Home products fetch error", err);
-    res.render("index.ejs", { products: [] });
+    res.render("index.ejs", { products: [], auctions: [] });
   }
 }
 
@@ -222,12 +233,10 @@ export async function commentProduct(req, res) {
       productId,
     );
     if (existingRes.rowCount === 0) {
-      return res
-        .status(400)
-        .json({
-          success: false,
-          message: "Please rate this product before commenting",
-        });
+      return res.status(400).json({
+        success: false,
+        message: "Please rate this product before commenting",
+      });
     }
     await catalog.updateReviewComment(existingRes.rows[0].id, comment);
     return res.json({ success: true });

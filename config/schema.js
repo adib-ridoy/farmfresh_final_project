@@ -115,8 +115,106 @@ CREATE INDEX IF NOT EXISTS idx_products_category ON products(category);
 CREATE INDEX IF NOT EXISTS idx_orders_user_id ON orders(user_id);
 CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status);
 CREATE INDEX IF NOT EXISTS idx_cart_user_id ON cart(user_id);
-DROP TABLE IF EXISTS bids;
-DROP TABLE IF EXISTS auctions;
+
+-- Auction lifecycle
+CREATE TABLE IF NOT EXISTS auctions (
+    id SERIAL PRIMARY KEY,
+    farmer_id INTEGER NOT NULL REFERENCES farmers(id) ON DELETE CASCADE,
+    product_id INTEGER REFERENCES products(id) ON DELETE SET NULL,
+    title VARCHAR(255) NOT NULL,
+    description TEXT,
+    category VARCHAR(100),
+    quantity INTEGER NOT NULL CHECK (quantity > 0),
+    unit VARCHAR(50) NOT NULL,
+    image_url VARCHAR(500),
+    starting_price DECIMAL(10, 2) NOT NULL CHECK (starting_price > 0),
+    reserve_price DECIMAL(10, 2),
+    minimum_increment DECIMAL(10, 2) NOT NULL DEFAULT 1 CHECK (minimum_increment > 0),
+    delivery_location VARCHAR(255),
+    registration_starts_at TIMESTAMP NOT NULL,
+    starts_at TIMESTAMP NOT NULL,
+    ends_at TIMESTAMP NOT NULL,
+    status VARCHAR(50) NOT NULL DEFAULT 'draft',
+    current_bid DECIMAL(10, 2) NOT NULL DEFAULT 0,
+    highest_bidder_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    total_bids INTEGER NOT NULL DEFAULT 0,
+    winner_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    winner_price DECIMAL(10, 2),
+    winner_order_id INTEGER,
+    anti_sniping_minutes INTEGER NOT NULL DEFAULT 2,
+    winner_paid_at TIMESTAMP,
+    cancelled_at TIMESTAMP,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    CHECK (starts_at < ends_at),
+    CHECK (registration_starts_at <= starts_at)
+);
+
+CREATE TABLE IF NOT EXISTS bids (
+    id SERIAL PRIMARY KEY,
+    auction_id INTEGER NOT NULL REFERENCES auctions(id) ON DELETE CASCADE,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    bid_amount DECIMAL(10, 2) NOT NULL CHECK (bid_amount > 0),
+    bid_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (auction_id, id)
+);
+
+CREATE TABLE IF NOT EXISTS auction_messages (
+    id SERIAL PRIMARY KEY,
+    auction_id INTEGER NOT NULL REFERENCES auctions(id) ON DELETE CASCADE,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    message TEXT NOT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS auction_participants (
+    auction_id INTEGER NOT NULL REFERENCES auctions(id) ON DELETE CASCADE,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    joined_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (auction_id, user_id)
+);
+
+CREATE TABLE IF NOT EXISTS auction_winners (
+    id SERIAL PRIMARY KEY,
+    auction_id INTEGER NOT NULL UNIQUE REFERENCES auctions(id) ON DELETE CASCADE,
+    winner_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    winning_bid DECIMAL(10, 2) NOT NULL,
+    payment_status VARCHAR(50) NOT NULL DEFAULT 'pending',
+    payment_deadline TIMESTAMP,
+    order_id INTEGER,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS auction_events (
+    id SERIAL PRIMARY KEY,
+    auction_id INTEGER NOT NULL REFERENCES auctions(id) ON DELETE CASCADE,
+    user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    event_type VARCHAR(100) NOT NULL,
+    event_data JSONB,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS auction_notifications (
+    id SERIAL PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    auction_id INTEGER REFERENCES auctions(id) ON DELETE CASCADE,
+    title VARCHAR(255) NOT NULL,
+    message TEXT NOT NULL,
+    is_read BOOLEAN NOT NULL DEFAULT FALSE,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_auctions_status ON auctions(status);
+CREATE INDEX IF NOT EXISTS idx_auctions_starts_at ON auctions(starts_at);
+CREATE INDEX IF NOT EXISTS idx_auctions_ends_at ON auctions(ends_at);
+CREATE INDEX IF NOT EXISTS idx_bids_auction_id ON bids(auction_id, bid_time DESC);
+CREATE INDEX IF NOT EXISTS idx_auction_messages_auction ON auction_messages(auction_id, created_at);
+
+ALTER TABLE auctions DROP CONSTRAINT IF EXISTS auctions_ends_at_check;
+ALTER TABLE auctions ADD CONSTRAINT auctions_ends_at_check CHECK (ends_at > starts_at);
+
+ALTER TABLE orders DROP CONSTRAINT IF EXISTS orders_auction_id_fkey;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS auction_id INTEGER REFERENCES auctions(id) ON DELETE SET NULL;
 DROP TABLE IF EXISTS wishlist;
 
 -- Existing installations: orders can contain products from multiple sellers.
