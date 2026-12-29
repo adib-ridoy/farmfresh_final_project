@@ -1,0 +1,33 @@
+import "dotenv/config.js";
+
+const port = Number(process.env.PORT || 3000);
+const isProduction = process.env.NODE_ENV === "production";
+const deliveryFee = Number(process.env.DELIVERY_FEE || 50);
+const pageSize = 12;
+
+const requiredEnvironmentVariables = ["DB_PASSWORD", "SESSION_SECRET"];
+const missingEnvironmentVariables = requiredEnvironmentVariables.filter(
+  (name) => !process.env[name],
+);
+
+if (missingEnvironmentVariables.length > 0) {
+  throw new Error(
+    `Missing required environment variables: ${missingEnvironmentVariables.join(", ")}`,
+  );
+}
+
+if (!Number.isInteger(port) || port < 1 || port > 65535) {
+  throw new Error("PORT must be a valid TCP port");
+}
+
+if (!Number.isFinite(deliveryFee) || deliveryFee < 0) {
+  throw new Error("DELIVERY_FEE must be a non-negative number");
+}
+
+export const appConfig = {
+  port,
+  isProduction,
+  deliveryFee,
+  pageSize,
+  sessionSecret: process.env.SESSION_SECRET,
+};
