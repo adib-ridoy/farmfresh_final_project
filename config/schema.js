@@ -59,36 +59,6 @@ CREATE TABLE IF NOT EXISTS products (
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
--- Auctions table
-CREATE TABLE IF NOT EXISTS auctions (
-    id SERIAL PRIMARY KEY,
-    farmer_id INTEGER NOT NULL REFERENCES farmers(id) ON DELETE CASCADE,
-    product_name VARCHAR(255) NOT NULL,
-    description TEXT,
-    category VARCHAR(100),
-    starting_price DECIMAL(10, 2) NOT NULL,
-    current_bid DECIMAL(10, 2) DEFAULT 0,
-    highest_bidder_id INTEGER REFERENCES users(id),
-    total_bids INTEGER DEFAULT 0,
-    quantity INTEGER NOT NULL,
-    unit VARCHAR(50),
-    image_url VARCHAR(500),
-    start_time TIMESTAMP NOT NULL,
-    end_time TIMESTAMP NOT NULL,
-    status VARCHAR(50) DEFAULT 'pending',
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-);
-
--- Bids table
-CREATE TABLE IF NOT EXISTS bids (
-    id SERIAL PRIMARY KEY,
-    auction_id INTEGER NOT NULL REFERENCES auctions(id) ON DELETE CASCADE,
-    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    bid_amount DECIMAL(10, 2) NOT NULL,
-    bid_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-);
-
 -- Orders table
 -- Farmer ownership is determined by order_items -> products -> farmers so one
 -- buyer order can contain products from multiple sellers.
@@ -127,15 +97,6 @@ CREATE TABLE IF NOT EXISTS cart (
     UNIQUE(user_id, product_id)
 );
 
--- Wishlist table
-CREATE TABLE IF NOT EXISTS wishlist (
-    id SERIAL PRIMARY KEY,
-    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
-    added_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    UNIQUE(user_id, product_id)
-);
-
 -- Reviews table
 CREATE TABLE IF NOT EXISTS reviews (
     id SERIAL PRIMARY KEY,
@@ -151,13 +112,12 @@ CREATE TABLE IF NOT EXISTS reviews (
 -- Create indexes for better query performance
 CREATE INDEX IF NOT EXISTS idx_products_farmer_id ON products(farmer_id);
 CREATE INDEX IF NOT EXISTS idx_products_category ON products(category);
-CREATE INDEX IF NOT EXISTS idx_auctions_farmer_id ON auctions(farmer_id);
-CREATE INDEX IF NOT EXISTS idx_auctions_status ON auctions(status);
-CREATE INDEX IF NOT EXISTS idx_bids_auction_id ON bids(auction_id);
 CREATE INDEX IF NOT EXISTS idx_orders_user_id ON orders(user_id);
 CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status);
 CREATE INDEX IF NOT EXISTS idx_cart_user_id ON cart(user_id);
-CREATE INDEX IF NOT EXISTS idx_wishlist_user_id ON wishlist(user_id);
+DROP TABLE IF EXISTS bids;
+DROP TABLE IF EXISTS auctions;
+DROP TABLE IF EXISTS wishlist;
 
 -- Existing installations: orders can contain products from multiple sellers.
 ALTER TABLE orders ALTER COLUMN farmer_id DROP NOT NULL;

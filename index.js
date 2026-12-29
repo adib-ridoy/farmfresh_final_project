@@ -17,6 +17,12 @@ import { initializeDatabase, pool } from "./config/schema.js";
 const app = express();
 const port = process.env.PORT || 3000;
 const isProduction = process.env.NODE_ENV === "production";
+const DELIVERY_FEE = Number(process.env.DELIVERY_FEE || 50);
+const PAGE_SIZE = 12;
+
+if (!Number.isFinite(DELIVERY_FEE) || DELIVERY_FEE < 0) {
+  throw new Error("DELIVERY_FEE must be a non-negative number");
+}
 
 if (!process.env.SESSION_SECRET) {
   throw new Error("Missing required environment variable: SESSION_SECRET");
@@ -293,6 +299,7 @@ app.get("/cart", requireAuth, async (req, res) => {
     res.render("cart.ejs", {
       cartItems,
       totalPrice,
+      deliveryFee: DELIVERY_FEE,
       cartCount: cartItems.length,
     });
   } catch (err) {
@@ -445,7 +452,7 @@ app.post(
         (sum, item) => sum + Number(item.price) * Number(item.quantity),
         0,
       );
-      const deliveryFee = 50;
+      const deliveryFee = DELIVERY_FEE;
 
       const orderRes = await client.query(
         `INSERT INTO orders
@@ -604,45 +611,46 @@ app.delete("/cart/remove/:cartId", requireAuthApi, async (req, res) => {
       .json({ success: false, message: "Failed to remove from cart" });
   }
 });
-app.get("/auction", (req, res) => {
-  res.render("auction.ejs");
-});
-app.get("/auction/:id", (req, res) => {
-  res.render("auction-detail.ejs");
-});
-app.get("/auction/:id", (req, res) => {
-  res.render("auction-detail.ejs");
-});
 app.get("/login", (req, res) => {
   res.render("login.ejs");
 });
 app.get("/farmers", async (req, res) => {
   try {
+    const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
+    const offset = (page - 1) * PAGE_SIZE;
+
+    const countRes = await pool.query("SELECT COUNT(*) FROM farmers");
+    const total = parseInt(countRes.rows[0].count, 10);
+    const totalPages = Math.max(Math.ceil(total / PAGE_SIZE), 1);
+
     const result = await pool.query(
-      `SELECT f.id, f.farm_name, f.location, f.district, f.address, f.rating, f.total_reviews, 
-                    f.is_verified, f.created_at,
-                    COUNT(p.id) as product_count
-             FROM farmers f
-             LEFT JOIN products p ON f.id = p.farmer_id
-             GROUP BY f.id, f.farm_name, f.location, f.district, f.address, f.rating, f.total_reviews, 
-                      f.is_verified, f.created_at
-             ORDER BY f.is_verified DESC, f.rating DESC`,
+      `SELECT f.id, f.farm_name, f.location, f.district, f.address,
+              f.rating, f.total_reviews, f.is_verified, f.created_at,
+              COUNT(p.id) AS product_count,
+              COALESCE((
+                SELECT json_agg(recent_product)
+                FROM (
+                  SELECT id, name, category, price, market_price, stock_quantity,
+                         unit, image_url, is_verified
+                  FROM products
+                  WHERE farmer_id = f.id
+                  ORDER BY created_at DESC
+                  LIMIT 6
+                ) AS recent_product
+              ), '[]'::json) AS products
+       FROM farmers f
+       LEFT JOIN products p ON f.id = p.farmer_id
+       GROUP BY f.id
+       ORDER BY f.is_verified DESC, f.rating DESC
+       LIMIT $1 OFFSET $2`,
+      [PAGE_SIZE, offset],
     );
-    const farmers = result.rows;
 
-    // Fetch products for each farmer
-    for (let farmer of farmers) {
-      const prodRes = await pool.query(
-        `SELECT id, name, category, price, market_price, stock_quantity, unit, image_url, is_verified
-                 FROM products
-                 WHERE farmer_id = $1
-                 LIMIT 6`,
-        [farmer.id],
-      );
-      farmer.products = prodRes.rows;
-    }
-
-    res.render("farmers.ejs", { farmers });
+    res.render("farmers.ejs", {
+      farmers: result.rows,
+      page,
+      totalPages,
+    });
   } catch (err) {
     console.error("Farmers fetch error:", err);
     res.status(500).send("Failed to load farmers");
@@ -713,13 +721,10 @@ app.get("/farmer/:id/contact", async (req, res) => {
   }
 });
 
-app.get("/track", (req, res) => {
-  res.render("track.ejs");
-});
-
 app.get("/search", async (req, res) => {
   try {
     const query = (req.query.q || "").trim();
+    const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
 
     if (!query) {
       return res.render("search-results.ejs", {
@@ -727,52 +732,71 @@ app.get("/search", async (req, res) => {
         products: [],
         farmers: [],
         totalResults: 0,
+        page,
+        totalPages: 1,
       });
     }
 
     const searchTerm = `%${query}%`;
+    const offset = (page - 1) * PAGE_SIZE;
 
-    // Search products by name, category, or farmer name
+    const countRes = await pool.query(
+      `SELECT
+         (SELECT COUNT(*) FROM products p
+          LEFT JOIN farmers f ON p.farmer_id = f.id
+          WHERE LOWER(p.name) LIKE LOWER($1)
+             OR LOWER(p.category) LIKE LOWER($1)
+             OR LOWER(f.farm_name) LIKE LOWER($1)
+             OR LOWER(p.description) LIKE LOWER($1))
+       +
+         (SELECT COUNT(*) FROM farmers f
+          WHERE LOWER(f.farm_name) LIKE LOWER($1)
+             OR LOWER(f.district) LIKE LOWER($1)
+             OR LOWER(f.address) LIKE LOWER($1)) AS count`,
+      [searchTerm],
+    );
+
     const productsRes = await pool.query(
-      `SELECT p.id, p.name, p.description, p.category, p.price, p.market_price, p.stock_quantity, p.unit, p.image_url, p.is_verified, p.created_at,
-                    p.rating, p.total_reviews,
-                    f.farm_name, f.district, f.id as farmer_id
-             FROM products p
-             LEFT JOIN farmers f ON p.farmer_id = f.id
-             WHERE LOWER(p.name) LIKE LOWER($1) 
-                OR LOWER(p.category) LIKE LOWER($1)
-                OR LOWER(f.farm_name) LIKE LOWER($1)
-                OR LOWER(p.description) LIKE LOWER($1)
-             ORDER BY p.created_at DESC
-             LIMIT 50`,
-      [searchTerm],
+      `SELECT p.id, p.name, p.description, p.category, p.price, p.market_price,
+              p.stock_quantity, p.unit, p.image_url, p.is_verified, p.created_at,
+              p.rating, p.total_reviews,
+              f.farm_name, f.district, f.id AS farmer_id
+       FROM products p
+       LEFT JOIN farmers f ON p.farmer_id = f.id
+       WHERE LOWER(p.name) LIKE LOWER($1)
+          OR LOWER(p.category) LIKE LOWER($1)
+          OR LOWER(f.farm_name) LIKE LOWER($1)
+          OR LOWER(p.description) LIKE LOWER($1)
+       ORDER BY p.created_at DESC
+       LIMIT $2 OFFSET $3`,
+      [searchTerm, PAGE_SIZE, offset],
     );
 
-    // Search farmers by farm name or location
     const farmersRes = await pool.query(
-      `SELECT f.id, f.farm_name, f.location, f.district, f.address, f.rating, f.total_reviews, 
-                    f.is_verified, f.created_at, f.products,
-                    COUNT(p.id) as product_count
-             FROM farmers f
-             LEFT JOIN products p ON f.id = p.farmer_id
-             WHERE LOWER(f.farm_name) LIKE LOWER($1) 
-                OR LOWER(f.district) LIKE LOWER($1)
-                OR LOWER(f.address) LIKE LOWER($1)
-             GROUP BY f.id, f.farm_name, f.location, f.district, f.address, f.rating, f.total_reviews, f.is_verified, f.created_at, f.products
-             ORDER BY f.is_verified DESC, f.rating DESC
-             LIMIT 20`,
-      [searchTerm],
+      `SELECT f.id, f.farm_name, f.location, f.district, f.address,
+              f.rating, f.total_reviews, f.is_verified, f.created_at, f.products,
+              COUNT(p.id) AS product_count
+       FROM farmers f
+       LEFT JOIN products p ON f.id = p.farmer_id
+       WHERE LOWER(f.farm_name) LIKE LOWER($1)
+          OR LOWER(f.district) LIKE LOWER($1)
+          OR LOWER(f.address) LIKE LOWER($1)
+       GROUP BY f.id
+       ORDER BY f.is_verified DESC, f.rating DESC
+       LIMIT $2 OFFSET $3`,
+      [searchTerm, PAGE_SIZE, offset],
     );
 
-    const products = productsRes.rows;
-    const farmers = farmersRes.rows;
-    const totalResults = products.length + farmers.length;
+    const totalResults = parseInt(countRes.rows[0].count, 10);
+    const totalPages = Math.max(Math.ceil(totalResults / PAGE_SIZE), 1);
 
     res.render("search-results.ejs", {
       query,
-      products,
-      farmers,
+      products: productsRes.rows,
+      farmers: farmersRes.rows,
       totalResults,
+      page,
+      totalPages,
     });
   } catch (err) {
     console.error("Search error:", err);
@@ -782,16 +806,29 @@ app.get("/search", async (req, res) => {
 
 app.get("/products", async (req, res) => {
   try {
+    const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
+    const offset = (page - 1) * PAGE_SIZE;
+    const countRes = await pool.query("SELECT COUNT(*) FROM products");
+    const total = parseInt(countRes.rows[0].count, 10);
+    const totalPages = Math.max(Math.ceil(total / PAGE_SIZE), 1);
+
     const result = await pool.query(
-      `SELECT p.id, p.name, p.description, p.category, p.price, p.market_price, p.stock_quantity, p.unit, p.image_url, p.is_verified, p.created_at,
-                    p.rating, p.total_reviews,
-                    f.farm_name, f.district, f.id as farmer_id
-             FROM products p
-             LEFT JOIN farmers f ON p.farmer_id = f.id
-             ORDER BY p.created_at DESC`,
+      `SELECT p.id, p.name, p.description, p.category, p.price, p.market_price,
+              p.stock_quantity, p.unit, p.image_url, p.is_verified, p.created_at,
+              p.rating, p.total_reviews,
+              f.farm_name, f.district, f.id AS farmer_id
+       FROM products p
+       LEFT JOIN farmers f ON p.farmer_id = f.id
+       ORDER BY p.created_at DESC
+       LIMIT $1 OFFSET $2`,
+      [PAGE_SIZE, offset],
     );
 
-    res.render("products.ejs", { products: result.rows });
+    res.render("products.ejs", {
+      products: result.rows,
+      page,
+      totalPages,
+    });
   } catch (err) {
     console.error("Products fetch error:", err);
     res.status(500).send("Failed to load products");

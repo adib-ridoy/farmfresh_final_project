@@ -125,6 +125,15 @@
                 <% }) %>
             <% } %>
         </div>
+        <nav aria-label="Farmers pagination" style="display:flex; justify-content:center; gap:12px; margin:24px 0 40px;">
+            <% if (page > 1) { %>
+                <a href="/farmers?page=<%= page - 1 %>" class="btn btn-outline">Previous</a>
+            <% } %>
+            <span style="align-self:center; color:#666;">Page <%= page %> of <%= totalPages %></span>
+            <% if (page < totalPages) { %>
+                <a href="/farmers?page=<%= page + 1 %>" class="btn btn-outline">Next</a>
+            <% } %>
+        </nav>
     </section>
 
 <script>
