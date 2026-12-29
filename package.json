@@ -11,7 +11,14 @@
     "test:phase4": "node scripts/phase4-authorization-test.js",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:phase7": "vitest run test/phase7.integration.test.js"
+    "test:phase7": "vitest run test/phase7.integration.test.js",
+    "docker:up": "docker compose up --build -d",
+    "docker:down": "docker compose down",
+    "docker:logs": "docker compose logs -f app",
+    "pm2:start": "pm2 start ecosystem.config.cjs",
+    "pm2:stop": "pm2 stop farmfresh",
+    "pm2:restart": "pm2 restart farmfresh",
+    "pm2:logs": "pm2 logs farmfresh"
   },
   "keywords": [],
   "author": "",

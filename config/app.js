@@ -6,6 +6,9 @@ const deliveryFee = Number(process.env.DELIVERY_FEE || 50);
 const pageSize = 12;
 
 const requiredEnvironmentVariables = ["DB_PASSWORD", "SESSION_SECRET"];
+if (isProduction) {
+  requiredEnvironmentVariables.push("DB_HOST", "DB_NAME");
+}
 const missingEnvironmentVariables = requiredEnvironmentVariables.filter(
   (name) => !process.env[name],
 );
@@ -30,4 +33,5 @@ export const appConfig = {
   deliveryFee,
   pageSize,
   sessionSecret: process.env.SESSION_SECRET,
+  databaseSsl: process.env.DB_SSL === "true",
 };

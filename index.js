@@ -22,6 +22,25 @@ app.set("view engine", "ejs");
 app.set("views", "views");
 
 app.use(securityHeaders);
+app.use((req, res, next) => {
+  const startedAt = process.hrtime.bigint();
+  res.on("finish", () => {
+    const elapsedMs = Number(process.hrtime.bigint() - startedAt) / 1e6;
+    if (appConfig.isProduction) {
+      console.log(
+        JSON.stringify({
+          level: "info",
+          event: "http_request",
+          method: req.method,
+          path: req.originalUrl,
+          status: res.statusCode,
+          durationMs: Math.round(elapsedMs),
+        }),
+      );
+    }
+  });
+  next();
+});
 app.use(express.static("public"));
 app.use(express.json({ limit: "100kb" }));
 app.use(express.urlencoded({ extended: true, limit: "100kb" }));
@@ -129,6 +148,16 @@ if (googleConfigured) {
   );
 }
 
+app.get("/health", async (_req, res) => {
+  try {
+    await pool.query("SELECT 1");
+    res.status(200).json({ status: "ok", database: "connected" });
+  } catch (error) {
+    console.error("Health check failed:", error);
+    res.status(503).json({ status: "degraded", database: "unavailable" });
+  }
+});
+
 app.use(catalogRoutes);
 app.use(accountRoutes);
 app.use(sellerRoutes);
@@ -139,13 +168,28 @@ app.use(errorHandler);
 
 export { app };
 
+let server;
+
 export async function startServer() {
   await initializeDatabase();
   console.log("Database initialized");
-  return app.listen(port, () => {
+  server = app.listen(port, () => {
     console.log(`Server running on http://localhost:${port}`);
   });
+  return server;
 }
+
+async function shutdown(signal) {
+  console.log(JSON.stringify({ level: "info", event: "shutdown", signal }));
+  if (server) {
+    await new Promise((resolve) => server.close(resolve));
+  }
+  await pool.end();
+  process.exit(0);
+}
+
+process.once("SIGINT", () => shutdown("SIGINT"));
+process.once("SIGTERM", () => shutdown("SIGTERM"));
 
 if (process.env.NODE_ENV !== "test") {
   startServer().catch((err) => {
