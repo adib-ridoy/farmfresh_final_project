@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { body } from "express-validator";
 import { requireColdHub } from "../middleware/cold-hub.js";
-import { requireAuth } from "../middleware/auth.js";
+import { requireAdmin, requireAuth } from "../middleware/auth.js";
 import { handleValidationErrors } from "../middleware/validation.js";
 import { registrationLimiter } from "../middleware/security.js";
 import { loginLimiter } from "../middleware/security.js";
@@ -78,7 +78,36 @@ router.post(
 router.post(
   "/cold-hub/shipments/:id/dispute",
   requireAuth,
+  [
+    body("reason")
+      .trim()
+      .isLength({ min: 10, max: 2000 })
+      .withMessage("Dispute reason must be 10-2000 characters"),
+  ],
+  handleValidationErrors,
   coldHub.createDispute,
+);
+router.get(
+  "/admin/fulfillment-reviews",
+  requireAdmin,
+  coldHub.adminFulfillmentReviews,
+);
+router.post(
+  "/admin/order-disputes/:id/resolve",
+  requireAdmin,
+  [
+    body("decision").isIn(["resolve", "dismiss"]),
+    body("resolution").trim().isLength({ min: 5, max: 2000 }),
+  ],
+  handleValidationErrors,
+  coldHub.resolveOrderDispute,
+);
+router.post(
+  "/admin/fulfillment-adjustments/:id/refund",
+  requireAdmin,
+  [body("details").optional().trim().isLength({ max: 1000 })],
+  handleValidationErrors,
+  coldHub.markRefundProcessed,
 );
 router.get("/cold-hub/dashboard", requireColdHub, coldHub.dashboard);
 router.get("/track/:orderNumber", requireAuth, coldHub.buyerTracking);
@@ -97,6 +126,13 @@ router.post(
   ],
   handleValidationErrors,
   coldHub.shipOrder,
+);
+router.post(
+  "/seller/orders/:orderId/fulfillment-adjustments/:adjustmentId/replacement",
+  requireSeller,
+  [body("details").optional().trim().isLength({ max: 500 })],
+  handleValidationErrors,
+  coldHub.markReplacementSent,
 );
 router.post(
   "/cold-hub/shipments/:id/receive",

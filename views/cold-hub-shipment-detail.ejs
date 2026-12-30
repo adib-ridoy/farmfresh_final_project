@@ -68,6 +68,13 @@
                       <input name="accepted_<%= item.id %>" type="number" min="0" value="<%= item.quantity %>" placeholder="Accepted">
                       <input name="rejected_<%= item.id %>" type="number" min="0" value="0" placeholder="Rejected">
                     </div>
+                    <label style="display:block;margin-top:8px">Rejected-unit remedy
+                      <select name="remedy_<%= item.id %>" style="width:100%;padding:8px">
+                        <option value="none">Choose if units are rejected</option>
+                        <option value="replacement">Seller replacement</option>
+                        <option value="refund">Refund</option>
+                      </select>
+                    </label>
                   </div>
                 <% }) %>
               </div>

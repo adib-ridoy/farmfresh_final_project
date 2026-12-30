@@ -17,6 +17,7 @@
     <div class="auction-info-detail">
       <div class="lot-specifications">
         <div class="spec-item"><i class="fas fa-box"></i><div><strong>Order Number</strong><span>#<%= order.id %></span></div></div>
+        <% if (order.auction_id) { %><div class="spec-item"><i class="fas fa-gavel"></i><div><strong>Auction winner order</strong><span><a href="/auction/<%= order.auction_id %>"><%= order.auction_title %></a> · ৳<%= Number(order.winner_price || order.total_price).toFixed(2) %></span></div></div><% } %>
         <div class="spec-item"><i class="fas fa-map-marker-alt"></i><div><strong>Current Location</strong><span><%= order.current_location || 'Processing' %></span></div></div>
         <div class="spec-item"><i class="fas fa-truck"></i><div><strong>Tracking Number</strong><span><%= order.tracking_number || order.shipment_number || 'Pending' %></span></div></div>
         <div class="spec-item"><i class="fas fa-clock"></i><div><strong>Estimated Delivery</strong><span><%= order.estimated_delivery_at ? new Date(order.estimated_delivery_at).toLocaleString() : 'Pending' %></span></div></div>
@@ -39,6 +40,12 @@
           <% if (order.appearance_status) { %><p><strong>Appearance:</strong> <%= order.appearance_status %></p><% } %>
           <% if (order.packaging_status) { %><p><strong>Packaging:</strong> <%= order.packaging_status %></p><% } %>
           <% if (order.notes) { %><p><strong>Notes:</strong> <%= order.notes %></p><% } %>
+          <% if (qualityItems && qualityItems.length) { %>
+            <h4>Item-level QA</h4>
+            <div class="bid-history-table"><table><thead><tr><th>Item</th><th>Received</th><th>Accepted</th><th>Rejected</th><th>Finding</th></tr></thead><tbody>
+              <% qualityItems.forEach(item => { %><tr><td><%= item.product_name %></td><td><%= item.quantity_received %></td><td><%= item.quantity_accepted %></td><td><%= item.quantity_rejected %></td><td><%= item.findings || '-' %></td></tr><% }) %>
+            </tbody></table></div>
+          <% } %>
 
           <% if (qaImages && qaImages.length) { %>
             <h4>Quality Evidence</h4>
@@ -50,6 +57,30 @@
                 </figure>
               <% }) %>
             </div>
+          <% } %>
+        </div>
+      <% } %>
+
+      <% if (adjustments && adjustments.length) { %>
+        <div class="auction-description-box">
+          <h3>Replacement and refund actions</h3>
+          <div class="bid-history-table"><table><thead><tr><th>Item</th><th>Action</th><th>Quantity</th><th>Amount</th><th>Status</th><th>Details</th></tr></thead><tbody>
+            <% adjustments.forEach(adjustment => { %><tr><td><%= adjustment.product_name %></td><td><%= adjustment.remedy %></td><td><%= adjustment.quantity %></td><td><%= adjustment.remedy === 'refund' ? `৳${Number(adjustment.refund_amount).toFixed(2)}` : '-' %></td><td><%= adjustment.status %></td><td><%= adjustment.details || '-' %></td></tr><% }) %>
+          </tbody></table></div>
+        </div>
+      <% } %>
+
+      <% if (order.shipment_id) { %>
+        <div class="auction-description-box">
+          <h3>Delivery dispute</h3>
+          <% if (disputes && disputes.length) { %>
+            <% disputes.forEach(dispute => { %><p><strong><%= dispute.status %>:</strong> <%= dispute.reason %><% if (dispute.resolution) { %><br><strong>Resolution:</strong> <%= dispute.resolution %><% } %></p><% }) %>
+          <% } else { %>
+            <form action="/cold-hub/shipments/<%= order.shipment_id %>/dispute" method="post">
+              <label for="disputeReason">Describe the delivery or quality issue</label>
+              <textarea id="disputeReason" name="reason" minlength="10" maxlength="2000" required style="width:100%;min-height:90px;margin:8px 0"></textarea>
+              <button class="btn btn-outline" type="submit">Open dispute</button>
+            </form>
           <% } %>
         </div>
       <% } %>

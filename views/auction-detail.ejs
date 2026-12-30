@@ -2,7 +2,7 @@
 <section class="page-header" style="padding: 120px 0 60px;">
   <div class="container">
     <h1 class="page-title"><%= auction.title %></h1>
-    <p class="page-subtitle">Live auction by <%= auction.farm_name %></p>
+    <p class="page-subtitle"><%= auction.statusLabel %> auction by <%= auction.farm_name %></p>
     <nav class="breadcrumb">
       <a href="/" class="breadcrumb-link">Home</a>
       <span class="breadcrumb-separator">/</span>
@@ -17,10 +17,10 @@
   <div class="container">
     <div class="auction-detail-grid">
       <div class="auction-main-content">
-        <div class="auction-status-banner <%= auction.status === 'live' ? 'live' : '' %>">
+        <div class="auction-status-banner <%= auction.displayStatus %>">
           <div class="status-indicator">
             <span class="live-pulse"></span>
-            <span class="status-text"><%= auction.status === 'live' ? 'AUCTION LIVE' : auction.status.toUpperCase() %></span>
+            <span class="status-text">AUCTION <%= auction.statusLabel.toUpperCase() %></span>
           </div>
           <div class="auction-meta">
             <span class="auction-batch">Auction #<%= auction.id %></span>
@@ -29,8 +29,15 @@
 
         <div class="main-auction-image">
           <img src="<%= auction.image_url || 'data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%22600%22 height=%22400%22%3E%3Crect width=%22600%22 height=%22400%22 fill=%22%23e8f5e9%22/%3E%3Ctext x=%2250%25%22 y=%2250%25%22 dominant-baseline=%22middle%22 text-anchor=%22middle%22 font-family=%22Arial%22 font-size=%2232%22 fill=%22%232ecc71%22%3EAuction Item%3C/text%3E%3C/svg%3E' %>" alt="<%= auction.title %>" onerror="this.onerror=null;this.style.display='none'">
-          <div class="auction-image-badges"><span class="badge badge-verified"><%= auction.status %></span></div>
+          <div class="auction-image-badges"><span class="badge auction-badge <%= auction.displayStatus %>"><%= auction.statusLabel %></span></div>
         </div>
+        <% if (images?.length > 1) { %>
+          <div class="auction-image-gallery">
+            <% images.forEach((imageUrl) => { %>
+              <img src="<%= imageUrl %>" alt="<%= auction.title %>" loading="lazy">
+            <% }) %>
+          </div>
+        <% } %>
 
         <div class="auction-info-detail">
           <div class="auction-seller-card">
@@ -50,6 +57,7 @@
             <div class="lot-specifications">
               <div class="spec-item"><i class="fas fa-box"></i><div><strong>Quantity</strong><span><%= auction.quantity %> <%= auction.unit %></span></div></div>
               <div class="spec-item"><i class="fas fa-tag"></i><div><strong>Starting Price</strong><span>৳<%= auction.starting_price %></span></div></div>
+              <% if (auction.reserve_price) { %><div class="spec-item"><i class="fas fa-lock"></i><div><strong>Reserve Price</strong><span>৳<%= auction.reserve_price %></span></div></div><% } %>
               <div class="spec-item"><i class="fas fa-layer-group"></i><div><strong>Minimum Increment</strong><span>৳<%= auction.minimum_increment %></span></div></div>
               <div class="spec-item"><i class="fas fa-truck"></i><div><strong>Delivery</strong><span><%= auction.delivery_location || 'Seller to confirm' %></span></div></div>
             </div>
@@ -59,9 +67,9 @@
 
       <aside class="bidding-panel">
         <div class="timer-card">
-          <h3><i class="fas fa-clock"></i> Time Remaining</h3>
-          <div id="countdownTimer" class="countdown-timer"><span class="time-block"><span id="countdown" class="time-number">--</span><span class="time-label">Remaining</span></span></div>
-          <p class="auction-end-time">Ends <%= new Date(auction.ends_at).toLocaleString() %></p>
+          <h3><i class="fas fa-clock"></i> <%= auction.countdownMode === 'starts' ? 'Time Until Start' : 'Time Remaining' %></h3>
+          <div id="countdownTimer" class="countdown-timer"><span class="time-block"><span id="countdown" class="time-number"><%= auction.countdownText %></span><span class="time-label"><%= auction.countdownMode === 'starts' ? 'Until start' : 'Remaining' %></span></span></div>
+          <p class="auction-end-time" id="auctionEndTime"><%= auction.countdownMode === 'starts' ? 'Starts' : 'Ends' %> <%= new Date(auction.countdownTarget).toLocaleString() %></p>
         </div>
 
         <div class="current-bid-card">
@@ -91,12 +99,11 @@
 
         <% if (user && auction.status === 'ended' && auction.winner_id === user.id) { %>
           <div class="place-bid-card">
-            <h3>Create Winning Order</h3>
-            <form id="settleForm">
-              <input name="deliveryAddress" placeholder="Delivery address" required style="width:100%;padding:12px;margin-bottom:10px">
-              <select name="paymentMethod" required style="width:100%;padding:12px;margin-bottom:10px"><option value="cod">Cash on Delivery</option><option value="bkash">bKash</option><option value="nagad">Nagad</option><option value="card">Card</option><option value="bank">Bank</option></select>
-              <button class="btn btn-primary btn-block" type="submit">Create Winning Order</button>
-            </form>
+            <h3>Auction Won</h3>
+            <% if (auction.winner_payment_status === 'pending') { %>
+              <p>Complete checkout by <%= new Date(auction.payment_deadline).toLocaleString() %>.</p>
+            <% } %>
+            <a class="btn btn-primary btn-block" href="/auction/<%= auction.id %>/settle"><%= auction.order_id ? 'View Settlement' : 'Complete Checkout' %></a>
           </div>
         <% } %>
       </aside>
@@ -112,11 +119,12 @@
     </section>
 
     <section class="auction-chat-section">
-      <div class="section-title"><h2>Auction Chat</h2><span class="chat-info">Messages are visible to auction participants</span></div>
+      <div class="section-title"><h2>Auction Chat</h2><% if (user && user.role === 'admin') { %><a class="btn btn-outline" href="/admin/auction-chat/reports">Moderation</a><% } %></div>
       <div class="chat-container">
         <div class="chat-messages-area" id="chatMessages">
+          <% if (hasMoreMessages) { %><button id="loadOlderChat" class="btn btn-outline" type="button" data-before="<%= oldestMessageId %>">Load older messages</button><% } %>
           <% if (messages.length === 0) { %><p class="msg-text">No messages yet.</p><% } %>
-          <% messages.forEach(m => { %><div class="chat-msg"><div class="msg-content"><div class="msg-header"><span class="msg-user"><%= m.user_name %></span><span class="msg-time"><%= new Date(m.created_at).toLocaleTimeString() %></span></div><p class="msg-text"><%= m.message %></p></div></div><% }) %>
+          <% messages.forEach(m => { %><div class="chat-msg" data-message-id="<%= m.id %>"><div class="msg-content"><div class="msg-header"><span class="msg-user"><%= m.user_name %></span><span class="msg-time"><%= new Date(m.created_at).toLocaleString() %></span></div><p class="msg-text"><%= m.message %></p><% if (user && !m.is_deleted) { %><button class="chat-report-button" type="button" data-message-id="<%= m.id %>">Report</button><% } %></div></div><% }) %>
         </div>
         <% if (auction.status === 'live' && user) { %>
           <form id="chatForm" class="chat-input-area"><input id="chatInput" class="chat-message-input" maxlength="500" placeholder="Write a message" required><button class="btn btn-primary" type="submit"><i class="fas fa-paper-plane"></i></button></form>
@@ -131,10 +139,51 @@
 </section>
 <script src="/socket.io/socket.io.js"></script>
 <script>
-const socket = io();
-socket.emit('auction:join', <%= auction.id %>);
+const chatRoomToken = <%- JSON.stringify(chatRoomToken) %>;
+const socket = io({ auth: { auctionId: <%= auction.id %>, roomToken: chatRoomToken } });
+const csrfToken = document.querySelector('meta[name="csrf-token"]')?.content || '';
+let bidIdempotencyKey = crypto.randomUUID();
+const chatMessages = document.getElementById('chatMessages');
+const canReportMessages = <%= user ? 'true' : 'false' %>;
+let auctionCountdownMode = '<%= auction.countdownMode %>';
+let auctionEnd = new Date('<%= auction.countdownTarget %>').getTime();
+const countdown = document.getElementById('countdown');
+const auctionEndTime = document.getElementById('auctionEndTime');
+function updateCountdown() {
+  const remaining = auctionEnd - Date.now();
+  if (remaining <= 0) {
+    countdown.textContent = auctionCountdownMode === 'starts' ? 'Starting now' : 'Ended';
+    if (auctionCountdownMode === 'ends') {
+      const bidForm = document.getElementById('bidForm');
+      if (bidForm) bidForm.querySelectorAll('input,button').forEach(control => { control.disabled = true; });
+      const chatForm = document.getElementById('chatForm');
+      if (chatForm) chatForm.remove();
+    }
+    return;
+  }
+  const hours = Math.floor(remaining / 3600000);
+  const minutes = Math.floor((remaining % 3600000) / 60000);
+  const seconds = Math.floor((remaining % 60000) / 1000);
+  countdown.textContent = `${hours}h ${minutes}m ${seconds}s`;
+}
+updateCountdown();
+setInterval(updateCountdown, 1000);
+
+socket.on('connect', () => {
+  if (chatRoomToken) socket.emit('auction:join', <%= auction.id %>);
+});
+socket.on('auction:join:error', () => {
+  const chatForm = document.getElementById('chatForm');
+  if (chatForm) chatForm.remove();
+});
 socket.on('bid:update', data => {
   if (data.auctionId !== <%= auction.id %>) return;
+  if (data.endsAt) {
+    auctionCountdownMode = 'ends';
+    auctionEnd = new Date(data.endsAt).getTime();
+    auctionEndTime.textContent = `Ends ${new Date(auctionEnd).toLocaleString()}`;
+    updateCountdown();
+  }
   document.getElementById('currentBid').textContent = data.bidAmount;
   document.getElementById('highestBidder').textContent = data.bidderName;
 
@@ -153,10 +202,10 @@ socket.on('bid:update', data => {
   history.querySelectorAll('.winning-bid').forEach((oldRow) => oldRow.classList.remove('winning-bid'));
   history.prepend(row);
 });
-socket.on('chat:update', data => {
-  if (data.auctionId !== <%= auction.id %>) return;
+function createChatMessageNode(data) {
   const message = document.createElement('div');
   message.className = 'chat-msg';
+  message.dataset.messageId = data.id;
   const content = document.createElement('div');
   content.className = 'msg-content';
   const header = document.createElement('div');
@@ -166,45 +215,90 @@ socket.on('chat:update', data => {
   user.textContent = data.userName;
   const time = document.createElement('span');
   time.className = 'msg-time';
-  time.textContent = new Date().toLocaleTimeString();
+  time.textContent = new Date(data.createdAt).toLocaleString();
   const text = document.createElement('p');
   text.className = 'msg-text';
-  text.textContent = data.message;
+  text.textContent = data.isDeleted ? '[Message removed by moderator]' : data.message;
   header.append(user, time);
   content.append(header, text);
+  if (canReportMessages && !data.isDeleted) {
+    const report = document.createElement('button');
+    report.className = 'chat-report-button';
+    report.type = 'button';
+    report.dataset.messageId = data.id;
+    report.textContent = 'Report';
+    content.append(report);
+  }
   message.append(content);
-  document.getElementById('chatMessages').appendChild(message);
+  return message;
+}
+
+socket.on('chat:update', data => {
+  if (data.auctionId !== <%= auction.id %>) return;
+  chatMessages.appendChild(createChatMessageNode(data));
+});
+socket.on('chat:moderated', data => {
+  if (data.auctionId !== <%= auction.id %>) return;
+  const message = chatMessages.querySelector(`[data-message-id="${data.messageId}"]`);
+  if (!message) return;
+  const text = message.querySelector('.msg-text');
+  if (text) text.textContent = '[Message removed by moderator]';
+  message.querySelectorAll('.chat-report-button').forEach(button => button.remove());
 });
 
-const auctionEnd = new Date('<%= new Date(auction.ends_at).toISOString() %>').getTime();
-const countdown = document.getElementById('countdown');
-function updateCountdown() {
-  const remaining = auctionEnd - Date.now();
-  if (remaining <= 0) {
-    countdown.textContent = 'Ended';
-    const chatForm = document.getElementById('chatForm');
-    if (chatForm) chatForm.remove();
-    return;
+chatMessages.addEventListener('click', async event => {
+  const button = event.target.closest('.chat-report-button');
+  if (!button) return;
+  const reason = prompt('Reason for report (optional):');
+  if (reason === null) return;
+  const response = await fetch(`/auction/<%= auction.id %>/messages/${button.dataset.messageId}/report`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
+    body: JSON.stringify({ reason }),
+  });
+  const result = await response.json();
+  if (response.ok) {
+    button.disabled = true;
+    button.textContent = 'Reported';
+  } else {
+    alert(result.message || 'Unable to report message');
   }
-  const hours = Math.floor(remaining / 3600000);
-  const minutes = Math.floor((remaining % 3600000) / 60000);
-  const seconds = Math.floor((remaining % 60000) / 1000);
-  countdown.textContent = `${hours}h ${minutes}m ${seconds}s`;
-}
-updateCountdown();
-setInterval(updateCountdown, 1000);
+});
+
+const loadOlderChat = document.getElementById('loadOlderChat');
+if (loadOlderChat) loadOlderChat.addEventListener('click', async () => {
+  loadOlderChat.disabled = true;
+  try {
+    const response = await fetch(`/auction/<%= auction.id %>/messages?beforeId=${loadOlderChat.dataset.before}`);
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.message || 'Unable to load chat history');
+    const olderMessages = document.createDocumentFragment();
+    result.messages.forEach(item => olderMessages.appendChild(createChatMessageNode(item)));
+    loadOlderChat.after(olderMessages);
+    if (result.beforeId) loadOlderChat.dataset.before = result.beforeId;
+    loadOlderChat.hidden = !result.hasMore;
+  } catch (error) {
+    alert(error.message);
+  } finally {
+    loadOlderChat.disabled = false;
+  }
+});
 
 const bidForm = document.getElementById('bidForm');
 if (bidForm) bidForm.addEventListener('submit', async event => {
   event.preventDefault();
-  const response = await fetch('/auction/<%= auction.id %>/bid', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({bidAmount:document.getElementById('bidAmount').value}) });
+  const submitButton = bidForm.querySelector('button[type="submit"]');
+  if (submitButton) submitButton.disabled = true;
+  const response = await fetch('/auction/<%= auction.id %>/bid', { method:'POST', headers:{'Content-Type':'application/json','X-CSRF-Token':csrfToken,'Idempotency-Key':bidIdempotencyKey}, body:JSON.stringify({bidAmount:document.getElementById('bidAmount').value}) });
   const data = await response.json();
   if (!response.ok) alert(data.message);
+  else bidIdempotencyKey = crypto.randomUUID();
+  if (submitButton) submitButton.disabled = false;
 });
 const chatForm = document.getElementById('chatForm');
 if (chatForm) chatForm.addEventListener('submit', async event => {
   event.preventDefault();
-  const response = await fetch('/auction/<%= auction.id %>/message', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({message:document.getElementById('chatInput').value}) });
+  const response = await fetch('/auction/<%= auction.id %>/message', { method:'POST', headers:{'Content-Type':'application/json','X-CSRF-Token':csrfToken}, body:JSON.stringify({message:document.getElementById('chatInput').value}) });
   const data = await response.json();
   if (response.ok) document.getElementById('chatInput').value='';
   else alert(data.message);
@@ -213,7 +307,7 @@ const settleForm = document.getElementById('settleForm');
 if (settleForm) settleForm.addEventListener('submit', async event => {
   event.preventDefault();
   const form = new FormData(settleForm);
-  const response = await fetch('/auction/<%= auction.id %>/settle', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(Object.fromEntries(form)) });
+  const response = await fetch('/auction/<%= auction.id %>/settle', { method:'POST', headers:{'Content-Type':'application/json','X-CSRF-Token':csrfToken,'Idempotency-Key':crypto.randomUUID()}, body:JSON.stringify(Object.fromEntries(form)) });
   const data = await response.json();
   if (response.ok) window.location='/my-orders';
   else alert(data.message);

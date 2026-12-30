@@ -1,0 +1,47 @@
+<%- include("partials/header.ejs") %>
+<section class="page-header">
+  <div class="container">
+    <h1 class="page-title">Auction Notifications</h1>
+    <p class="page-subtitle">Winner, settlement, and auction updates</p>
+  </div>
+</section>
+<section class="cart-page">
+  <div class="container">
+    <div class="notification-page-actions">
+      <button id="markAllRead" class="btn btn-outline" type="button">Mark all as read</button>
+    </div>
+    <% if (!notifications.length) { %>
+      <div class="auction-empty-state"><h2>No notifications</h2><p>Auction updates will appear here.</p></div>
+    <% } else { %>
+      <div class="notification-list">
+        <% notifications.forEach((notification) => { %>
+          <article class="notification-item <%= notification.is_read ? '' : 'unread' %>">
+            <div>
+              <h2><%= notification.title %></h2>
+              <p><%= notification.message %></p>
+              <time><%= new Date(notification.created_at).toLocaleString() %></time>
+            </div>
+            <% if (notification.auction_id) { %><a class="btn btn-outline" href="/auction/<%= notification.auction_id %>">View auction</a><% } %>
+          </article>
+        <% }) %>
+      </div>
+    <% } %>
+  </div>
+</section>
+<script>
+document.getElementById('markAllRead')?.addEventListener('click', async (event) => {
+  const button = event.currentTarget;
+  button.disabled = true;
+  const response = await fetch('/auction-notifications/read-all', { method: 'POST' });
+  const result = await response.json();
+  if (!response.ok) {
+    alert(result.message || 'Unable to update notifications');
+    button.disabled = false;
+    return;
+  }
+  document.querySelectorAll('.notification-item.unread').forEach(item => item.classList.remove('unread'));
+  document.querySelector('.notification-count')?.remove();
+  button.disabled = false;
+});
+</script>
+<%- include("partials/footer.ejs") %>

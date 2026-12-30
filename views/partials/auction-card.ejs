@@ -1,0 +1,40 @@
+<article class="auction-card">
+  <div class="auction-header">
+    <span class="auction-badge <%= auction.displayStatus %>"><%= auction.statusLabel %></span>
+    <% if (auction.is_featured) { %><span class="auction-featured-label">Featured</span><% } %>
+  </div>
+  <% if (auction.image_url) { %>
+    <div class="auction-image"><img src="<%= auction.image_url %>" alt="<%= auction.title %>" loading="lazy" onerror="this.onerror=null;this.style.display='none'"></div>
+  <% } %>
+  <div class="auction-content">
+    <h3><a href="/auction/<%= auction.id %>"><%= auction.title %></a></h3>
+    <p class="auction-seller">by <%= auction.farm_name %><% if (auction.district) { %> · <%= auction.district %><% } %></p>
+    <p><%= auction.quantity %> <%= auction.unit %><% if (auction.category) { %> · <%= auction.category %><% } %></p>
+    <% if (auction.status === 'live') { %>
+      <p>Current bid: <strong>৳<%= auction.current_bid || auction.starting_price %></strong></p>
+      <p><%= auction.total_bids %> bids</p>
+    <% } else if (auction.status === 'scheduled') { %>
+      <p>Starting bid: <strong>৳<%= auction.starting_price %></strong></p>
+    <% } else if (auction.winner_price) { %>
+      <p>Winning price: <strong>৳<%= auction.winner_price %></strong></p>
+    <% } %>
+    <% if (['live','scheduled'].includes(auction.status)) { %>
+      <time class="auction-countdown" data-auction-countdown data-target="<%= auction.countdownTarget %>" data-mode="<%= auction.countdownMode %>"><%= auction.countdownText %></time>
+    <% } else { %>
+      <p class="auction-time-state"><%= auction.statusLabel %> · <%= new Date(auction.ends_at).toLocaleString() %></p>
+    <% } %>
+    <a class="btn btn-primary btn-block" href="/auction/<%= auction.id %>">View Auction</a>
+    <% if (user?.role === 'admin' && ['live','scheduled'].includes(auction.status)) { %>
+      <form action="/admin/auctions/<%= auction.id %>/feature" method="post">
+        <input type="hidden" name="isFeatured" value="<%= auction.is_featured ? 'false' : 'true' %>">
+        <button class="btn btn-outline btn-block" type="submit"><%= auction.is_featured ? 'Remove featured' : 'Feature auction' %></button>
+      </form>
+    <% } %>
+    <% if (user?.role === 'admin' && auction.is_featured && !['live','scheduled'].includes(auction.status)) { %>
+      <form action="/admin/auctions/<%= auction.id %>/feature" method="post">
+        <input type="hidden" name="isFeatured" value="false">
+        <button class="btn btn-outline btn-block" type="submit">Remove featured</button>
+      </form>
+    <% } %>
+  </div>
+</article>

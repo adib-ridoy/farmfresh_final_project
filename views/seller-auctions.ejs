@@ -16,15 +16,45 @@
 <section class="cart-page">
   <div class="container">
     <a class="btn btn-primary" href="/create-auction">Create Auction</a>
+    <div class="seller-auction-totals">
+      <span>Total <strong><%= totals.total %></strong></span>
+      <span>Pending <strong><%= totals.pending %></strong></span>
+      <span>Live <strong><%= totals.live %></strong></span>
+      <span>Upcoming <strong><%= totals.upcoming %></strong></span>
+      <span>Ended <strong><%= totals.ended %></strong></span>
+      <span>Cancelled <strong><%= totals.cancelled %></strong></span>
+      <span>Rejected <strong><%= totals.rejected %></strong></span>
+    </div>
     <% if (!auctions || auctions.length === 0) { %>
       <p style="margin-top:20px;">You have not created any auctions.</p>
     <% } else { %>
       <table style="width:100%; margin-top:20px; border-collapse:collapse;">
-        <thead><tr><th>Title</th><th>Status</th><th>Quantity</th><th>Current Bid</th><th>Ends</th><th></th></tr></thead>
+        <thead><tr><th>Auction</th><th>Status</th><th>Approval</th><th>Quantity</th><th>Highest Bid</th><th>Bid Activity</th><th>Winner / Settlement</th><th>Ends</th><th></th></tr></thead>
         <tbody>
           <% auctions.forEach(a => { %><tr>
-            <td><%= a.title %></td><td><%= a.status %></td><td><%= a.quantity %> <%= a.unit %></td>
-            <td>৳<%= a.current_bid || a.starting_price %></td><td><%= new Date(a.ends_at).toLocaleString() %></td>
+            <td><strong><%= a.title %></strong><br><small><%= a.category || 'General' %></small></td>
+            <td><%= a.status %></td><td><%= a.approval_status %></td><td><%= a.quantity %> <%= a.unit %></td>
+            <td>৳<%= a.current_bid || a.starting_price %><br><small><%= a.total_bids %> bids</small></td>
+            <td>
+              <details>
+                <summary>Recent bids</summary>
+                <% if (a.recent_bids && a.recent_bids.length) { %>
+                  <ul><% a.recent_bids.forEach(bid => { %><li>৳<%= Number(bid.bid_amount).toFixed(2) %> · <%= new Date(bid.bid_time).toLocaleString() %></li><% }) %></ul>
+                <% } else { %><p>No bids yet.</p><% } %>
+              </details>
+            </td>
+            <td>
+              <% if (a.winner_id) { %>
+                <strong>৳<%= Number(a.winner_price).toFixed(2) %></strong><br>
+                <span><%= a.payment_status || 'pending' %></span>
+                <% if (a.payment_deadline && !a.order_id) { %><br><small>Due <%= new Date(a.payment_deadline).toLocaleString() %></small><% } %>
+                <% if (a.order_id) { %><br><a href="/my-orders">View order</a><% } %>
+              <% } else if (a.approval_status === 'rejected') { %>Rejected
+              <% } else if (a.status === 'ended') { %>No winner
+              <% } else { %>Pending
+              <% } %>
+            </td>
+            <td><%= new Date(a.ends_at).toLocaleString() %></td>
             <td>
               <a class="btn btn-outline" href="/auction/<%= a.id %>">View</a>
               <% if (['draft','scheduled'].includes(a.status) && Number(a.total_bids) === 0) { %>

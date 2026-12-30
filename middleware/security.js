@@ -1,6 +1,7 @@
 import helmet from "helmet";
 import session from "express-session";
 import { rateLimit } from "express-rate-limit";
+import { createHmac, timingSafeEqual } from "node:crypto";
 import { appConfig } from "../config/app.js";
 
 export function securityHeaders(req, res, next) {
@@ -21,6 +22,57 @@ export const sessionMiddleware = session({
     maxAge: 24 * 60 * 60 * 1000,
   },
 });
+
+function sessionCsrfToken(req) {
+  return createHmac("sha256", appConfig.sessionSecret)
+    .update(
+      `${req.sessionID}:${req.session.user?.id || "anonymous"}:auction-csrf`,
+    )
+    .digest("hex");
+}
+
+export function csrfTokenMiddleware(req, res, next) {
+  res.locals.csrfToken = req.session ? sessionCsrfToken(req) : "";
+  next();
+}
+
+export function requireAuctionCsrf(req, res, next) {
+  if (!appConfig.isProduction) return next();
+  const expected = Buffer.from(sessionCsrfToken(req), "hex");
+  const suppliedText = req.get("x-csrf-token") || req.body?._csrf || "";
+  if (!/^[a-f0-9]{64}$/i.test(suppliedText)) {
+    return res
+      .status(403)
+      .json({ success: false, message: "Invalid CSRF token" });
+  }
+  const supplied = Buffer.from(suppliedText, "hex");
+  if (
+    supplied.length !== expected.length ||
+    !timingSafeEqual(supplied, expected)
+  ) {
+    return res
+      .status(403)
+      .json({ success: false, message: "Invalid CSRF token" });
+  }
+  next();
+}
+
+export function requireIdempotencyKey(req, res, next) {
+  const key = req.get("Idempotency-Key");
+  if (
+    (!key && appConfig.isProduction) ||
+    (key &&
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+        key,
+      ))
+  ) {
+    return res.status(400).json({
+      success: false,
+      message: "A valid UUID Idempotency-Key header is required",
+    });
+  }
+  next();
+}
 
 export const loginLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
@@ -52,6 +104,17 @@ export const auctionChatLimiter = rateLimit({
   },
 });
 
+export const auctionPaymentLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 5,
+  standardHeaders: "draft-7",
+  legacyHeaders: false,
+  message: {
+    success: false,
+    message: "Too many payment attempts. Try again later.",
+  },
+});
+
 export const registrationLimiter = rateLimit({
   windowMs: 60 * 60 * 1000,
   limit: 10,
@@ -67,8 +130,12 @@ export function originProtection(req, res, next) {
   if (!["POST", "PUT", "PATCH", "DELETE"].includes(req.method)) return next();
   if (!appConfig.isProduction) return next();
 
-  const origin = req.get("origin");
-  if (!origin) return next();
+  const origin = req.get("origin") || req.get("referer");
+  if (!origin) {
+    return res
+      .status(403)
+      .json({ success: false, message: "Request origin is required" });
+  }
 
   try {
     const originUrl = new URL(origin);

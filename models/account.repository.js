@@ -28,16 +28,24 @@ export function insertUser(values) {
 
 export function findMyOrders(userId) {
   return pool.query(
-    `SELECT id, auction_id, order_date, delivery_date, total_price, delivery_address, status
-     FROM orders WHERE user_id = $1 ORDER BY order_date DESC`,
+    `SELECT o.id,o.auction_id,o.order_date,o.delivery_date,o.total_price,
+            o.delivery_address,o.status,o.payment_method,o.payment_status,o.is_paid,
+            o.tracking_number,o.shipment_id,o.current_location,o.estimated_delivery_at,
+            o.quality_status,a.title AS auction_title,a.winner_price,
+            s.status AS shipment_status,s.shipment_number
+     FROM orders o
+     LEFT JOIN auctions a ON a.id=o.auction_id
+     LEFT JOIN cold_hub_shipments s ON s.id=o.shipment_id
+     WHERE o.user_id=$1 ORDER BY o.order_date DESC`,
     [userId],
   );
 }
 
 export function findMyOrderItems(orderIds) {
   return pool.query(
-    `SELECT oi.order_id, oi.product_id, oi.quantity, oi.price, oi.subtotal,
-            p.name as product_name, p.unit
+    `SELECT oi.order_id,oi.product_id,oi.quantity,oi.price,oi.subtotal,
+          COALESCE(oi.item_name,p.name) AS product_name,
+          COALESCE(oi.unit,p.unit) AS unit
      FROM order_items oi
      LEFT JOIN products p ON p.id = oi.product_id
      WHERE oi.order_id = ANY($1::int[])`,

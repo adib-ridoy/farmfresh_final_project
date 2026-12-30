@@ -1,0 +1,23 @@
+<%- include("partials/header.ejs") %>
+<section class="page-header"><div class="container"><h1 class="page-title">Account Controls</h1><p class="page-subtitle">Suspend accounts for confirmed fraud or restore access after review</p></div></section>
+<section class="cart-page"><div class="container"><a class="btn btn-outline" href="/admin/auction-controls">Auction controls</a>
+  <% if (!accounts.length) { %><p>No manageable accounts.</p><% } else { %>
+    <div class="bid-history-table"><table style="width:100%;border-collapse:collapse;margin-top:16px"><thead><tr><th>User</th><th>Role</th><th>Suspension</th><th>Action</th></tr></thead><tbody>
+      <% accounts.forEach(account => { %><tr><td><strong><%= account.name %></strong><br><small><%= account.email %></small></td><td><%= account.role %></td><td><%= account.is_suspended ? `Suspended ${new Date(account.suspended_at).toLocaleString()}: ${account.suspension_reason || 'No reason recorded'}` : 'Active' %></td><td><button class="btn <%= account.is_suspended ? 'btn-primary' : 'btn-outline' %>" type="button" onclick="setSuspension(<%= account.id %>, <%= account.is_suspended ? 'false' : 'true' %>)"><%= account.is_suspended ? 'Restore access' : 'Suspend' %></button></td></tr><% }) %>
+    </tbody></table></div>
+  <% } %>
+</div></section>
+<script>
+async function setSuspension(userId, suspended) {
+  const reason = suspended ? prompt('Reason for suspension:') : '';
+  if (reason === null) return;
+  const response = await fetch(`/admin/accounts/${userId}/suspension`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ suspended, reason }),
+  });
+  const result = await response.json();
+  if (!response.ok) return alert(result.message || 'Unable to update account');
+  location.reload();
+}
+</script>
+<%- include("partials/footer.ejs") %>

@@ -1,0 +1,60 @@
+<%- include("partials/header.ejs") %>
+<section class="page-header"><div class="container"><h1 class="page-title">Auction Controls</h1><p class="page-subtitle">Moderate state, review suspicious bids, and inspect audit activity</p></div></section>
+<section class="cart-page"><div class="container">
+  <div class="admin-control-links"><a class="btn btn-outline" href="/admin/auctions">Pending approvals</a><a class="btn btn-outline" href="/admin/accounts">Account controls</a><a class="btn btn-outline" href="/admin/fulfillment-reviews">Fulfillment reviews</a></div>
+  <h2>Auction state</h2>
+  <% if (!auctions.length) { %><p>No auctions to manage.</p><% } else { %>
+    <div class="bid-history-table"><table style="width:100%;border-collapse:collapse"><thead><tr><th>Auction</th><th>Seller</th><th>State</th><th>Bids / Price</th><th>Reserve</th><th>Controls</th></tr></thead><tbody>
+      <% auctions.forEach(item => { %><tr>
+        <td><a href="/auction/<%= item.id %>"><%= item.title %></a><br><small><%= new Date(item.starts_at).toLocaleString() %> to <%= new Date(item.ends_at).toLocaleString() %></small></td>
+        <td><%= item.seller_name %> · <%= item.farm_name %></td>
+        <td><%= item.status %> / <%= item.approval_status %><% if (item.suspension_reason) { %><br><small><%= item.suspension_reason %></small><% } %></td>
+        <td><%= item.total_bids %> bids · ৳<%= item.current_bid %></td>
+        <td><%= item.reserve_price ? `৳${item.reserve_price}` : 'None' %></td>
+        <td class="admin-auction-controls">
+          <a class="btn btn-outline" href="/admin/auctions/<%= item.id %>/events">Events</a>
+          <a class="btn btn-outline" href="/admin/auctions/<%= item.id %>/bids.csv">Export bids</a>
+          <% if (['draft','scheduled','live'].includes(item.status)) { %>
+            <form action="/admin/auctions/<%= item.id %>/suspend" method="post"><input name="reason" maxlength="1000" placeholder="Suspension reason"><button class="btn btn-outline" type="submit">Suspend</button></form>
+          <% } else if (item.status === 'suspended') { %>
+            <form action="/admin/auctions/<%= item.id %>/resume" method="post"><button class="btn btn-primary" type="submit">Resume</button></form>
+          <% } %>
+          <% if (['draft','scheduled','live','suspended'].includes(item.status) && !item.winner_order_id) { %>
+            <form action="/admin/auctions/<%= item.id %>/cancel" method="post"><input name="reason" maxlength="1000" placeholder="Cancellation reason"><button class="btn btn-outline" type="submit">Cancel</button></form>
+          <% } %>
+        </td>
+      </tr><% }) %>
+    </tbody></table></div>
+  <% } %>
+
+  <h2 style="margin-top:36px">Suspicious bids</h2>
+  <% if (!bidFlags.length) { %><p>No pending suspicious-bid flags.</p><% } else { %>
+    <div class="bid-history-table"><table style="width:100%;border-collapse:collapse"><thead><tr><th>Auction</th><th>Bidder</th><th>Bid</th><th>Reason</th><th>Time</th><th>Review</th></tr></thead><tbody>
+      <% bidFlags.forEach(flag => { %><tr><td><a href="/auction/<%= flag.auction_id %>"><%= flag.auction_title %></a></td><td><%= flag.bidder_name %> (#<%= flag.user_id %>)</td><td>৳<%= flag.bid_amount %></td><td><%= flag.reason %></td><td><%= new Date(flag.created_at).toLocaleString() %></td><td>
+        <button class="btn btn-outline" type="button" onclick="reviewBidFlag(<%= flag.id %>, 'dismiss')">Dismiss</button>
+        <button class="btn btn-primary" type="button" onclick="reviewBidFlag(<%= flag.id %>, 'suspend')">Suspend account</button>
+      </td></tr><% }) %>
+    </tbody></table></div>
+  <% } %>
+
+  <h2 style="margin-top:36px">Admin audit log</h2>
+  <% if (!auditLogs.length) { %><p>No admin actions recorded.</p><% } else { %>
+    <div class="bid-history-table"><table style="width:100%;border-collapse:collapse"><thead><tr><th>Admin</th><th>Action</th><th>Target</th><th>Details</th><th>Time</th></tr></thead><tbody>
+      <% auditLogs.forEach(log => { %><tr><td><%= log.admin_name || 'Unknown' %></td><td><%= log.action %></td><td><%= log.entity_type %> #<%= log.entity_id %></td><td><%= JSON.stringify(log.details) %></td><td><%= new Date(log.created_at).toLocaleString() %></td></tr><% }) %>
+    </tbody></table></div>
+  <% } %>
+</div></section>
+<script>
+async function reviewBidFlag(flagId, action) {
+  const details = action === 'suspend' ? prompt('Reason for account suspension:') : '';
+  if (details === null) return;
+  const response = await fetch(`/admin/auction-bid-flags/${flagId}/review`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action, details }),
+  });
+  const result = await response.json();
+  if (!response.ok) return alert(result.message || 'Unable to review bid');
+  location.reload();
+}
+</script>
+<%- include("partials/footer.ejs") %>

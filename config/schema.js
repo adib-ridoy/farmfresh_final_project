@@ -11,6 +11,9 @@ CREATE TABLE IF NOT EXISTS users (
     phone VARCHAR(20),
     role VARCHAR(50) NOT NULL DEFAULT 'buyer',
     is_verified BOOLEAN DEFAULT FALSE,
+    is_suspended BOOLEAN NOT NULL DEFAULT FALSE,
+    suspended_at TIMESTAMP,
+    suspension_reason TEXT,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
@@ -73,6 +76,7 @@ CREATE TABLE IF NOT EXISTS orders (
     status VARCHAR(50) DEFAULT 'pending',
     payment_method VARCHAR(50),
     is_paid BOOLEAN DEFAULT FALSE,
+    idempotency_key UUID,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
@@ -81,10 +85,12 @@ CREATE TABLE IF NOT EXISTS orders (
 CREATE TABLE IF NOT EXISTS order_items (
     id SERIAL PRIMARY KEY,
     order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
-    product_id INTEGER NOT NULL REFERENCES products(id),
+    product_id INTEGER REFERENCES products(id),
     quantity INTEGER NOT NULL,
     price DECIMAL(10, 2) NOT NULL,
-    subtotal DECIMAL(10, 2) NOT NULL
+    subtotal DECIMAL(10, 2) NOT NULL,
+    item_name VARCHAR(255),
+    unit VARCHAR(50)
 );
 
 -- Cold Hub accounts and facilities
@@ -195,6 +201,26 @@ CREATE TABLE IF NOT EXISTS quality_assurance_images (
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
+CREATE TABLE IF NOT EXISTS order_fulfillment_adjustments (
+    id SERIAL PRIMARY KEY,
+    order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+    shipment_id INTEGER NOT NULL REFERENCES cold_hub_shipments(id) ON DELETE CASCADE,
+    shipment_item_id INTEGER NOT NULL REFERENCES shipment_items(id) ON DELETE CASCADE,
+    quality_assurance_id INTEGER NOT NULL REFERENCES quality_assurances(id) ON DELETE CASCADE,
+    remedy VARCHAR(20) NOT NULL CHECK (remedy IN ('replacement','refund')),
+    quantity INTEGER NOT NULL CHECK (quantity > 0),
+    refund_amount DECIMAL(10,2) NOT NULL DEFAULT 0 CHECK (refund_amount >= 0),
+    status VARCHAR(40) NOT NULL DEFAULT 'pending',
+    details TEXT,
+    resolved_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    resolved_at TIMESTAMP,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (quality_assurance_id,shipment_item_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_fulfillment_adjustments_order ON order_fulfillment_adjustments(order_id,status);
+
 CREATE TABLE IF NOT EXISTS order_status_events (
     id SERIAL PRIMARY KEY,
     order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
@@ -281,6 +307,7 @@ CREATE TABLE IF NOT EXISTS auctions (
     description TEXT,
     category VARCHAR(100),
     quantity INTEGER NOT NULL CHECK (quantity > 0),
+    reserved_quantity INTEGER NOT NULL DEFAULT 0 CHECK (reserved_quantity >= 0),
     unit VARCHAR(50) NOT NULL,
     image_url VARCHAR(500),
     starting_price DECIMAL(10, 2) NOT NULL CHECK (starting_price > 0),
@@ -290,7 +317,14 @@ CREATE TABLE IF NOT EXISTS auctions (
     registration_starts_at TIMESTAMP NOT NULL,
     starts_at TIMESTAMP NOT NULL,
     ends_at TIMESTAMP NOT NULL,
+    original_ends_at TIMESTAMP NOT NULL,
     status VARCHAR(50) NOT NULL DEFAULT 'draft',
+    approval_status VARCHAR(50) NOT NULL DEFAULT 'pending',
+    is_featured BOOLEAN NOT NULL DEFAULT FALSE,
+    suspended_from_status VARCHAR(50),
+    suspended_at TIMESTAMP,
+    suspended_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    suspension_reason TEXT,
     current_bid DECIMAL(10, 2) NOT NULL DEFAULT 0,
     highest_bidder_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
     total_bids INTEGER NOT NULL DEFAULT 0,
@@ -298,12 +332,26 @@ CREATE TABLE IF NOT EXISTS auctions (
     winner_price DECIMAL(10, 2),
     winner_order_id INTEGER,
     anti_sniping_minutes INTEGER NOT NULL DEFAULT 2,
+    anti_sniping_max_extension_minutes INTEGER NOT NULL DEFAULT 30,
     winner_paid_at TIMESTAMP,
     cancelled_at TIMESTAMP,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     CHECK (starts_at < ends_at),
-    CHECK (registration_starts_at <= starts_at)
+    CHECK (registration_starts_at <= starts_at),
+    CHECK (anti_sniping_minutes >= 0),
+    CHECK (anti_sniping_max_extension_minutes >= 0),
+    CHECK (ends_at <= original_ends_at + anti_sniping_max_extension_minutes * INTERVAL '1 minute'),
+    CHECK (status IN ('draft','scheduled','live','ended','cancelled','suspended')),
+    CHECK (approval_status IN ('pending','approved','rejected'))
+);
+
+CREATE TABLE IF NOT EXISTS auction_images (
+    id SERIAL PRIMARY KEY,
+    auction_id INTEGER NOT NULL REFERENCES auctions(id) ON DELETE CASCADE,
+    image_url VARCHAR(500) NOT NULL,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
 CREATE TABLE IF NOT EXISTS bids (
@@ -312,6 +360,7 @@ CREATE TABLE IF NOT EXISTS bids (
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     bid_amount DECIMAL(10, 2) NOT NULL CHECK (bid_amount > 0),
     bid_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    idempotency_key UUID,
     UNIQUE (auction_id, id)
 );
 
@@ -320,6 +369,32 @@ CREATE TABLE IF NOT EXISTS auction_messages (
     auction_id INTEGER NOT NULL REFERENCES auctions(id) ON DELETE CASCADE,
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     message TEXT NOT NULL,
+    is_deleted BOOLEAN NOT NULL DEFAULT FALSE,
+    deleted_at TIMESTAMP,
+    deleted_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS auction_message_reports (
+    id SERIAL PRIMARY KEY,
+    auction_id INTEGER NOT NULL REFERENCES auctions(id) ON DELETE CASCADE,
+    message_id INTEGER NOT NULL REFERENCES auction_messages(id) ON DELETE CASCADE,
+    reporter_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    reason VARCHAR(500) NOT NULL DEFAULT '',
+    status VARCHAR(30) NOT NULL DEFAULT 'pending',
+    reviewed_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    reviewed_at TIMESTAMP,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (message_id, reporter_id)
+);
+
+CREATE TABLE IF NOT EXISTS auction_chat_moderation_logs (
+    id SERIAL PRIMARY KEY,
+    auction_id INTEGER REFERENCES auctions(id) ON DELETE SET NULL,
+    message_id INTEGER REFERENCES auction_messages(id) ON DELETE SET NULL,
+    actor_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    action VARCHAR(50) NOT NULL,
+    details TEXT NOT NULL DEFAULT '',
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -341,12 +416,70 @@ CREATE TABLE IF NOT EXISTS auction_winners (
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
+CREATE TABLE IF NOT EXISTS auction_winner_attempts (
+    id SERIAL PRIMARY KEY,
+    auction_id INTEGER NOT NULL REFERENCES auctions(id) ON DELETE CASCADE,
+    winner_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    winning_bid DECIMAL(10, 2) NOT NULL,
+    payment_status VARCHAR(50) NOT NULL,
+    payment_deadline TIMESTAMP,
+    order_id INTEGER REFERENCES orders(id) ON DELETE SET NULL,
+    failure_reason VARCHAR(100) NOT NULL,
+    attempted_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS auction_winner_payment_attempts (
+    id SERIAL PRIMARY KEY,
+    auction_id INTEGER NOT NULL REFERENCES auctions(id) ON DELETE CASCADE,
+    winner_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+    attempt_number INTEGER NOT NULL CHECK (attempt_number > 0),
+    payment_method VARCHAR(50) NOT NULL,
+    status VARCHAR(30) NOT NULL DEFAULT 'pending',
+    details VARCHAR(500) NOT NULL DEFAULT '',
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (auction_id,winner_id,attempt_number)
+);
+
 CREATE TABLE IF NOT EXISTS auction_events (
     id SERIAL PRIMARY KEY,
     auction_id INTEGER NOT NULL REFERENCES auctions(id) ON DELETE CASCADE,
     user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
     event_type VARCHAR(100) NOT NULL,
     event_data JSONB,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS auction_worker_runs (
+        id BIGSERIAL PRIMARY KEY,
+        started_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        finished_at TIMESTAMP,
+        status VARCHAR(20) NOT NULL DEFAULT 'running'
+            CHECK (status IN ('running','succeeded','skipped','failed')),
+        processed_count INTEGER NOT NULL DEFAULT 0,
+        error_message TEXT
+);
+
+CREATE TABLE IF NOT EXISTS auction_bid_flags (
+    id SERIAL PRIMARY KEY,
+    auction_id INTEGER NOT NULL REFERENCES auctions(id) ON DELETE CASCADE,
+    bid_id INTEGER NOT NULL UNIQUE REFERENCES bids(id) ON DELETE CASCADE,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    reason VARCHAR(255) NOT NULL,
+    status VARCHAR(30) NOT NULL DEFAULT 'pending',
+    reviewed_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    reviewed_at TIMESTAMP,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS admin_audit_logs (
+    id SERIAL PRIMARY KEY,
+    admin_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    entity_type VARCHAR(50) NOT NULL,
+    entity_id INTEGER,
+    action VARCHAR(50) NOT NULL,
+    details JSONB NOT NULL DEFAULT '{}'::jsonb,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -364,11 +497,53 @@ CREATE INDEX IF NOT EXISTS idx_auctions_status ON auctions(status);
 CREATE INDEX IF NOT EXISTS idx_auctions_starts_at ON auctions(starts_at);
 CREATE INDEX IF NOT EXISTS idx_auctions_ends_at ON auctions(ends_at);
 CREATE INDEX IF NOT EXISTS idx_bids_auction_id ON bids(auction_id, bid_time DESC);
+CREATE INDEX IF NOT EXISTS idx_auction_bid_flags_status ON auction_bid_flags(status,created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_admin_audit_logs_entity ON admin_audit_logs(entity_type,entity_id,created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_auction_winner_attempts_auction ON auction_winner_attempts(auction_id,attempted_at DESC);
+CREATE INDEX IF NOT EXISTS idx_auction_payment_attempts_order ON auction_winner_payment_attempts(order_id,attempt_number DESC);
 CREATE INDEX IF NOT EXISTS idx_auction_messages_auction ON auction_messages(auction_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_auction_message_reports_status ON auction_message_reports(status,created_at);
+CREATE INDEX IF NOT EXISTS idx_auction_chat_moderation_logs_created ON auction_chat_moderation_logs(created_at DESC);
+
+ALTER TABLE auction_messages ADD COLUMN IF NOT EXISTS is_deleted BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE auction_messages ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMP;
+ALTER TABLE auction_messages ADD COLUMN IF NOT EXISTS deleted_by INTEGER REFERENCES users(id) ON DELETE SET NULL;
 
 ALTER TABLE auctions DROP CONSTRAINT IF EXISTS auctions_ends_at_check;
 ALTER TABLE auctions ADD CONSTRAINT auctions_ends_at_check CHECK (ends_at > starts_at);
 
+ALTER TABLE auctions ADD COLUMN IF NOT EXISTS reserved_quantity INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE auctions ADD COLUMN IF NOT EXISTS approval_status VARCHAR(50) NOT NULL DEFAULT 'pending';
+ALTER TABLE auctions ADD COLUMN IF NOT EXISTS is_featured BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE auctions ADD COLUMN IF NOT EXISTS suspended_from_status VARCHAR(50);
+ALTER TABLE auctions ADD COLUMN IF NOT EXISTS suspended_at TIMESTAMP;
+ALTER TABLE auctions ADD COLUMN IF NOT EXISTS suspended_by INTEGER REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE auctions ADD COLUMN IF NOT EXISTS suspension_reason TEXT;
+ALTER TABLE auctions DROP CONSTRAINT IF EXISTS auctions_status_check;
+ALTER TABLE auctions ADD CONSTRAINT auctions_status_check
+    CHECK (status IN ('draft','scheduled','live','ended','cancelled','suspended'));
+ALTER TABLE auctions DROP CONSTRAINT IF EXISTS auctions_approval_status_check;
+ALTER TABLE auctions ADD CONSTRAINT auctions_approval_status_check
+    CHECK (approval_status IN ('pending','approved','rejected'));
+ALTER TABLE users ADD COLUMN IF NOT EXISTS is_suspended BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS suspended_at TIMESTAMP;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS suspension_reason TEXT;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS idempotency_key UUID;
+ALTER TABLE bids ADD COLUMN IF NOT EXISTS idempotency_key UUID;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_idempotency
+    ON orders(idempotency_key) WHERE idempotency_key IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_bids_idempotency
+    ON bids(auction_id,user_id,idempotency_key) WHERE idempotency_key IS NOT NULL;
+ALTER TABLE auctions ADD COLUMN IF NOT EXISTS original_ends_at TIMESTAMP;
+ALTER TABLE auctions ADD COLUMN IF NOT EXISTS anti_sniping_max_extension_minutes INTEGER NOT NULL DEFAULT 30;
+UPDATE auctions SET original_ends_at=ends_at WHERE original_ends_at IS NULL;
+ALTER TABLE auctions ALTER COLUMN original_ends_at SET NOT NULL;
+ALTER TABLE auctions DROP CONSTRAINT IF EXISTS auctions_reserved_quantity_check;
+ALTER TABLE auctions ADD CONSTRAINT auctions_reserved_quantity_check CHECK (reserved_quantity >= 0);
+ALTER TABLE auctions DROP CONSTRAINT IF EXISTS auctions_anti_sniping_extension_check;
+ALTER TABLE auctions ADD CONSTRAINT auctions_anti_sniping_extension_check
+    CHECK (anti_sniping_minutes >= 0 AND anti_sniping_max_extension_minutes >= 0
+                 AND ends_at <= original_ends_at + anti_sniping_max_extension_minutes * INTERVAL '1 minute');
 ALTER TABLE orders DROP CONSTRAINT IF EXISTS orders_auction_id_fkey;
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS auction_id INTEGER REFERENCES auctions(id) ON DELETE SET NULL;
 DROP TABLE IF EXISTS wishlist;
@@ -384,6 +559,9 @@ ALTER TABLE orders ADD COLUMN IF NOT EXISTS tracking_number VARCHAR(100);
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS quality_status VARCHAR(50);
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS current_location VARCHAR(255);
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS estimated_delivery_at TIMESTAMP;
+ALTER TABLE order_items ALTER COLUMN product_id DROP NOT NULL;
+ALTER TABLE order_items ADD COLUMN IF NOT EXISTS item_name VARCHAR(255);
+ALTER TABLE order_items ADD COLUMN IF NOT EXISTS unit VARCHAR(50);
 
 CREATE INDEX IF NOT EXISTS idx_cold_hub_shipments_order ON cold_hub_shipments(order_id);
 CREATE INDEX IF NOT EXISTS idx_cold_hub_shipments_hub ON cold_hub_shipments(cold_hub_id,status);
@@ -408,6 +586,40 @@ async function initializeDatabase() {
     for (const statement of statements) {
       await client.query(statement);
     }
+
+    await client.query(`
+            CREATE OR REPLACE FUNCTION reject_bid_history_update()
+            RETURNS trigger AS $$
+            BEGIN
+                RAISE EXCEPTION 'Bid history rows are immutable';
+            END;
+            $$ LANGUAGE plpgsql
+        `);
+    await client.query("DROP TRIGGER IF EXISTS bids_immutable_update ON bids");
+    await client.query(`
+            CREATE TRIGGER bids_immutable_update
+            BEFORE UPDATE OR DELETE ON bids
+            FOR EACH ROW EXECUTE FUNCTION reject_bid_history_update()
+        `);
+    await client.query(`
+            CREATE OR REPLACE FUNCTION set_auction_original_end_time()
+            RETURNS trigger AS $$
+            BEGIN
+                IF NEW.original_ends_at IS NULL THEN
+                    NEW.original_ends_at := NEW.ends_at;
+                END IF;
+                RETURN NEW;
+            END;
+            $$ LANGUAGE plpgsql
+        `);
+    await client.query(
+      "DROP TRIGGER IF EXISTS auctions_original_end_time ON auctions",
+    );
+    await client.query(`
+            CREATE TRIGGER auctions_original_end_time
+            BEFORE INSERT ON auctions
+            FOR EACH ROW EXECUTE FUNCTION set_auction_original_end_time()
+        `);
 
     console.log("✓ Database schema initialized successfully!");
   } catch (error) {

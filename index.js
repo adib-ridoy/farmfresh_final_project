@@ -1,6 +1,7 @@
 import express from "express";
 import http from "node:http";
 import { Server as SocketServer } from "socket.io";
+import { verifyAuctionChatToken } from "./utils/auction-chat-token.js";
 import bcrypt from "bcryptjs";
 import passport from "passport";
 import { Strategy as GoogleStrategy } from "passport-google-oauth2";
@@ -9,6 +10,7 @@ import { appConfig } from "./config/app.js";
 import {
   securityHeaders,
   sessionMiddleware,
+  csrfTokenMiddleware,
   originProtection,
 } from "./middleware/security.js";
 import { notFoundHandler, errorHandler } from "./middleware/error.js";
@@ -18,7 +20,6 @@ import sellerRoutes from "./routes/seller.routes.js";
 import authRoutes from "./routes/auth.routes.js";
 import auctionRoutes from "./routes/auction.routes.js";
 import coldHubRoutes from "./routes/cold-hub.routes.js";
-import { runAuctionLifecycle } from "./models/auction.repository.js";
 
 const app = express();
 const port = appConfig.port;
@@ -28,17 +29,66 @@ const io = new SocketServer(httpServer, {
 });
 app.locals.io = io;
 
+io.engine.use(sessionMiddleware);
 io.on("connection", (socket) => {
-  socket.on("auction:join", (auctionId) => {
-    const parsedId = parseInt(auctionId, 10);
-    if (Number.isInteger(parsedId) && parsedId > 0) {
+  socket.on("auction:join", async (auctionId) => {
+    const parsedId = Number(auctionId);
+    const userId = socket.request.session?.user?.id;
+    const auth = socket.handshake.auth || {};
+    if (
+      !userId ||
+      !Number.isInteger(parsedId) ||
+      parsedId < 1 ||
+      Number(auth.auctionId) !== parsedId ||
+      !verifyAuctionChatToken(userId, parsedId, auth.roomToken) ||
+      (socket.data.auctionRoomId && socket.data.auctionRoomId !== parsedId)
+    ) {
+      socket.emit("auction:join:error", {
+        message: "Auction room access denied",
+      });
+      return;
+    }
+
+    try {
+      const account = await pool.query(
+        "SELECT is_suspended FROM users WHERE id=$1",
+        [userId],
+      );
+      if (account.rowCount === 0 || account.rows[0].is_suspended) {
+        socket.emit("auction:join:error", {
+          message: "Auction room access denied",
+        });
+        return;
+      }
+      const auction = await pool.query(
+        `SELECT status,ends_at > clock_timestamp() AS before_end
+         FROM auctions WHERE id=$1`,
+        [parsedId],
+      );
+      if (
+        auction.rowCount === 0 ||
+        auction.rows[0].status !== "live" ||
+        !auction.rows[0].before_end
+      ) {
+        socket.emit("auction:join:error", {
+          message: "Auction chat is closed",
+        });
+        return;
+      }
+      socket.data.chatUserId = userId;
+      socket.data.auctionRoomId = parsedId;
       socket.join(`auction:${parsedId}`);
       socket.emit("auction:joined", { auctionId: parsedId });
+    } catch (error) {
+      console.error("Auction chat room authorization error:", error);
+      socket.emit("auction:join:error", {
+        message: "Auction room unavailable",
+      });
     }
   });
   socket.on("auction:leave", (auctionId) => {
     const parsedId = parseInt(auctionId, 10);
-    if (Number.isInteger(parsedId) && parsedId > 0) {
+    if (Number.isInteger(parsedId) && parsedId === socket.data.auctionRoomId) {
       socket.leave(`auction:${parsedId}`);
     }
   });
@@ -74,6 +124,25 @@ app.use(sessionMiddleware);
 app.use(originProtection);
 app.use(passport.initialize());
 app.use(passport.session());
+app.use(csrfTokenMiddleware);
+
+app.use(async (req, res, next) => {
+  const user = req.session.user;
+  if (!user || user.role === "cold_hub_employee") return next();
+  try {
+    const account = await pool.query(
+      "SELECT is_suspended FROM users WHERE id=$1",
+      [user.id],
+    );
+    if (account.rowCount === 0 || !account.rows[0].is_suspended) return next();
+    req.session.destroy(() => {
+      res.clearCookie("farmfresh.sid");
+      res.status(403).send("Account suspended for policy review");
+    });
+  } catch (error) {
+    next(error);
+  }
+});
 
 app.use((req, res, next) => {
   res.locals.user = req.session.user || null;
@@ -98,13 +167,21 @@ app.use(async (req, res, next) => {
         [req.session.user.id],
       );
       res.locals.cartCount = parseInt(cartCountRes.rows[0].count, 10) || 0;
+      const notificationCountRes = await pool.query(
+        "SELECT COUNT(*) FROM auction_notifications WHERE user_id=$1 AND is_read=FALSE",
+        [req.session.user.id],
+      );
+      res.locals.auctionUnreadCount =
+        parseInt(notificationCountRes.rows[0].count, 10) || 0;
     } else {
       res.locals.cartCount = 0;
+      res.locals.auctionUnreadCount = 0;
     }
   } catch (err) {
     console.error("Middleware error", err);
     res.locals.hasShop = res.locals.hasShop || false;
     res.locals.cartCount = res.locals.cartCount || 0;
+    res.locals.auctionUnreadCount = res.locals.auctionUnreadCount || 0;
   }
   next();
 });
@@ -194,11 +271,9 @@ app.use(coldHubRoutes);
 app.use(notFoundHandler);
 app.use(errorHandler);
 
-export { app };
+export { app, httpServer, io };
 
 let server;
-
-let auctionLifecycleTimer;
 
 export async function startServer() {
   await initializeDatabase();
@@ -207,23 +282,11 @@ export async function startServer() {
     console.log(`Server running on http://localhost:${port}`);
   });
 
-  const runLifecycle = async () => {
-    try {
-      await runAuctionLifecycle();
-    } catch (error) {
-      console.error("Auction lifecycle error:", error);
-    }
-  };
-  await runLifecycle();
-  auctionLifecycleTimer = setInterval(runLifecycle, 5000);
-  auctionLifecycleTimer.unref?.();
-
   return server;
 }
 
 async function shutdown(signal) {
   console.log(JSON.stringify({ level: "info", event: "shutdown", signal }));
-  if (auctionLifecycleTimer) clearInterval(auctionLifecycleTimer);
   if (server) {
     await new Promise((resolve) => server.close(resolve));
   }

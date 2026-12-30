@@ -1,11 +1,13 @@
 import { beforeAll, afterAll, beforeEach, describe, expect, it } from "vitest";
 import request from "supertest";
+import { io as connectSocket } from "socket.io-client";
 import bcrypt from "bcryptjs";
 import pg from "pg";
-import { app } from "../index.js";
+import { app, httpServer, io as socketServer } from "../index.js";
 import pool from "../config/database.js";
 import { resetTestDatabase, closeTestDatabase } from "./setup.js";
-import { runAuctionLifecycle } from "../models/auction.repository.js";
+import { placeBid, runAuctionLifecycle } from "../models/auction.repository.js";
+import { createAuctionChatToken } from "../utils/auction-chat-token.js";
 
 let buyerId;
 let buyerCookie;
@@ -13,14 +15,40 @@ let sellerCookie;
 let sellerId;
 let farmerId;
 let productId;
+let adminId;
+let adminCookie;
+let socketPort;
 
-async function login(email, password) {
-  const response = await request(app)
-    .post("/login")
-    .type("form")
-    .send({ email, password });
-  const setCookie = response.headers["set-cookie"];
-  return setCookie?.[0]?.split(";")[0];
+async function login(email, password, forwardedFor = null) {
+  const previousTrustProxy = app.get("trust proxy");
+  if (forwardedFor) app.set("trust proxy", "loopback");
+  try {
+    let loginRequest = request(app)
+      .post("/login")
+      .type("form")
+      .send({ email, password });
+    if (forwardedFor)
+      loginRequest = loginRequest.set("X-Forwarded-For", forwardedFor);
+    const response = await loginRequest;
+    const setCookie = response.headers["set-cookie"];
+    return setCookie?.[0]?.split(";")[0];
+  } finally {
+    if (forwardedFor) app.set("trust proxy", previousTrustProxy);
+  }
+}
+
+function waitForSocketEvent(socket, eventName) {
+  return new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => {
+      socket.off(eventName, onEvent);
+      reject(new Error(`Timed out waiting for ${eventName}`));
+    }, 5000);
+    const onEvent = (payload) => {
+      clearTimeout(timeout);
+      resolve(payload);
+    };
+    socket.once(eventName, onEvent);
+  });
 }
 
 beforeAll(async () => {
@@ -28,6 +56,7 @@ beforeAll(async () => {
 
   const buyerPassword = await bcrypt.hash("Phase7Buyer123", 10);
   const sellerPassword = await bcrypt.hash("Phase7Seller123", 10);
+  const adminPassword = await bcrypt.hash("Phase7Admin123", 10);
 
   const buyer = (
     await pool.query(
@@ -57,6 +86,20 @@ beforeAll(async () => {
   ).rows[0];
   sellerId = seller.id;
 
+  const admin = (
+    await pool.query(
+      `INSERT INTO users(name,email,password,phone,role,is_verified)
+       VALUES($1,$2,$3,$4,'admin',true) RETURNING id`,
+      [
+        "Phase7 Admin",
+        "phase7-admin@example.test",
+        adminPassword,
+        "01700000703",
+      ],
+    )
+  ).rows[0];
+  adminId = admin.id;
+
   const farmer = (
     await pool.query(
       `INSERT INTO farmers(user_id,farm_name,district,address,is_verified)
@@ -77,6 +120,11 @@ beforeAll(async () => {
 
   buyerCookie = await login("phase7-buyer@example.test", "Phase7Buyer123");
   sellerCookie = await login("phase7-seller@example.test", "Phase7Seller123");
+  adminCookie = await login(
+    "phase7-admin@example.test",
+    "Phase7Admin123",
+    "198.51.100.21",
+  );
 });
 
 beforeEach(async () => {
@@ -84,6 +132,9 @@ beforeEach(async () => {
 });
 
 afterAll(async () => {
+  if (httpServer.listening) {
+    await new Promise((resolve) => socketServer.close(resolve));
+  }
   await closeTestDatabase();
 });
 
@@ -253,6 +304,80 @@ describe("cart and checkout", () => {
 });
 
 describe("auctions", () => {
+  it("moves scheduled auctions to live automatically", async () => {
+    const auction = await pool.query(
+      `INSERT INTO auctions
+       (farmer_id,product_id,title,quantity,unit,starting_price,minimum_increment,
+       registration_starts_at,starts_at,ends_at,status,approval_status)
+       VALUES($1,$2,'Phase7 Scheduled Auction',2,'kg',30,5,
+        NOW()-INTERVAL '20 minutes',NOW()-INTERVAL '1 minute',NOW()+INTERVAL '10 minutes','scheduled','approved')
+       RETURNING id`,
+      [farmerId, productId],
+    );
+    await runAuctionLifecycle();
+    const result = await pool.query("SELECT status FROM auctions WHERE id=$1", [
+      auction.rows[0].id,
+    ]);
+    expect(result.rows[0].status).toBe("live");
+    const event = await pool.query(
+      "SELECT event_type FROM auction_events WHERE auction_id=$1 AND event_type='started'",
+      [auction.rows[0].id],
+    );
+    expect(event.rowCount).toBe(1);
+  });
+
+  it("ends a no-bid auction without creating a winner", async () => {
+    const auction = await pool.query(
+      `INSERT INTO auctions
+       (farmer_id,product_id,title,quantity,unit,starting_price,minimum_increment,
+        registration_starts_at,starts_at,ends_at,status)
+       VALUES($1,$2,'Phase7 No-Bid Auction',2,'kg',30,5,
+              NOW()-INTERVAL '20 minutes',NOW()-INTERVAL '10 minutes',NOW()-INTERVAL '1 minute','live')
+       RETURNING id`,
+      [farmerId, productId],
+    );
+    await runAuctionLifecycle();
+    const state = await pool.query(
+      "SELECT status,winner_id,winner_price FROM auctions WHERE id=$1",
+      [auction.rows[0].id],
+    );
+    const winner = await pool.query(
+      "SELECT id FROM auction_winners WHERE auction_id=$1",
+      [auction.rows[0].id],
+    );
+    expect(state.rows[0].status).toBe("ended");
+    expect(state.rows[0].winner_id).toBeNull();
+    expect(winner.rowCount).toBe(0);
+  });
+
+  it("does not create a winner below reserve price", async () => {
+    const auction = await pool.query(
+      `INSERT INTO auctions
+       (farmer_id,product_id,title,quantity,unit,starting_price,reserve_price,minimum_increment,
+        registration_starts_at,starts_at,ends_at,status,current_bid)
+       VALUES($1,$2,'Phase7 Reserve Auction',2,'kg',30,50,5,
+              NOW()-INTERVAL '20 minutes',NOW()-INTERVAL '10 minutes',NOW()-INTERVAL '1 minute','live',35)
+       RETURNING id`,
+      [farmerId, productId],
+    );
+    await pool.query(
+      "INSERT INTO bids(auction_id,user_id,bid_amount,bid_time) VALUES($1,$2,35,NOW())",
+      [auction.rows[0].id, buyerId],
+    );
+    await runAuctionLifecycle();
+    const winner = await pool.query(
+      "SELECT id FROM auction_winners WHERE auction_id=$1",
+      [auction.rows[0].id],
+    );
+    const state = await pool.query(
+      "SELECT status,winner_id FROM auctions WHERE id=$1",
+      [auction.rows[0].id],
+    );
+    expect(state.rows[0].status).toBe("ended");
+    expect(state.rows[0].winner_id).toBeNull();
+    expect(winner.rowCount).toBe(0);
+  });
+
   it("requires login and renders auction history", async () => {
     const anonymous = await request(app).get("/auction-history");
     expect(anonymous.status).toBe(302);
@@ -261,6 +386,108 @@ describe("auctions", () => {
       .get("/auction-history")
       .set("Cookie", buyerCookie);
     expect(authenticated.status).toBe(200);
+  });
+
+  it("returns not found for malformed or missing auction IDs", async () => {
+    expect((await request(app).get("/auction/not-a-number")).status).toBe(404);
+    expect((await request(app).get("/auction/999999999")).status).toBe(404);
+    const bid = await request(app)
+      .post("/auction/not-a-number/bid")
+      .set("Cookie", buyerCookie)
+      .send({ bidAmount: 40 });
+    expect(bid.status).toBe(404);
+  });
+
+  it("renders seller totals, active bids, and notification read-all state", async () => {
+    const auction = await pool.query(
+      `INSERT INTO auctions
+       (farmer_id,product_id,title,quantity,unit,starting_price,minimum_increment,
+        registration_starts_at,starts_at,ends_at,status,current_bid,total_bids)
+       VALUES($1,$2,'Phase7 Dashboard Active Bid',1,'kg',30,5,
+              NOW()-INTERVAL '20 minutes',NOW()-INTERVAL '1 minute',NOW()+INTERVAL '10 minutes','live',40,1)
+       RETURNING id`,
+      [farmerId, productId],
+    );
+    await pool.query(
+      "INSERT INTO bids(auction_id,user_id,bid_amount,bid_time) VALUES($1,$2,40,NOW())",
+      [auction.rows[0].id, buyerId],
+    );
+
+    const sellerDashboard = await request(app)
+      .get("/seller/auctions")
+      .set("Cookie", sellerCookie);
+    expect(sellerDashboard.status).toBe(200);
+    expect(sellerDashboard.text).toContain("Pending");
+    expect(sellerDashboard.text).toContain("Recent bids");
+    expect(sellerDashboard.text).toContain("Phase7 Dashboard Active Bid");
+
+    const activeBids = await request(app)
+      .get("/active-bids")
+      .set("Cookie", buyerCookie);
+    expect(activeBids.status).toBe(200);
+    expect(activeBids.text).toContain("Phase7 Dashboard Active Bid");
+    expect(activeBids.text).toContain("40.00");
+
+    const notification = await pool.query(
+      `INSERT INTO auction_notifications(user_id,auction_id,title,message)
+       VALUES($1,$2,'Phase7 Dashboard Notice','Phase7 dashboard notification')
+       RETURNING id`,
+      [buyerId, auction.rows[0].id],
+    );
+    const sellerNotification = await pool.query(
+      `INSERT INTO auction_notifications(user_id,auction_id,title,message)
+       VALUES($1,$2,'Phase7 Seller Notice','Seller notification remains unread')
+       RETURNING id`,
+      [sellerId, auction.rows[0].id],
+    );
+    const notifications = await request(app)
+      .get("/notifications")
+      .set("Cookie", buyerCookie);
+    expect(notifications.status).toBe(200);
+    expect(notifications.text).toContain("Phase7 dashboard notification");
+    const menu = await request(app)
+      .get("/auction-history")
+      .set("Cookie", buyerCookie);
+    expect(menu.text).toContain("notification-count");
+
+    const marked = await request(app)
+      .post("/auction-notifications/read-all")
+      .set("Cookie", buyerCookie);
+    expect(marked.status).toBe(200);
+    expect(marked.body.updated).toBeGreaterThanOrEqual(1);
+    const state = await pool.query(
+      "SELECT is_read FROM auction_notifications WHERE id=$1",
+      [notification.rows[0].id],
+    );
+    expect(state.rows[0].is_read).toBe(true);
+    const sellerState = await pool.query(
+      "SELECT is_read FROM auction_notifications WHERE id=$1",
+      [sellerNotification.rows[0].id],
+    );
+    expect(sellerState.rows[0].is_read).toBe(false);
+  });
+
+  it("shows finalized non-winning bids separately from attended auctions", async () => {
+    const auction = await pool.query(
+      `INSERT INTO auctions
+       (farmer_id,product_id,title,quantity,unit,starting_price,minimum_increment,
+        registration_starts_at,starts_at,ends_at,status,current_bid,winner_id,winner_price)
+       VALUES($1,$2,'Phase7 Buyer Loss History',1,'kg',30,5,
+              NOW()-INTERVAL '20 minutes',NOW()-INTERVAL '10 minutes',NOW()-INTERVAL '1 minute','ended',60,$3,60)
+       RETURNING id`,
+      [farmerId, productId, adminId],
+    );
+    await pool.query(
+      "INSERT INTO bids(auction_id,user_id,bid_amount,bid_time) VALUES($1,$2,50,NOW())",
+      [auction.rows[0].id, buyerId],
+    );
+    const history = await request(app)
+      .get("/auction-history")
+      .set("Cookie", buyerCookie);
+    expect(history.status).toBe(200);
+    expect(history.text).toContain("Lost Auctions");
+    expect(history.text).toContain("Phase7 Buyer Loss History");
+    expect(history.text).toContain("50.00");
   });
 
   it("lists auctions and accepts seller creation", async () => {
@@ -289,6 +516,263 @@ describe("auctions", () => {
         antiSnipingMinutes: "2",
       });
     expect(created.status).toBe(302);
+    const createdAuction = await pool.query(
+      `SELECT status,approval_status,reserved_quantity
+         FROM auctions WHERE title='Phase7 Live Auction'`,
+    );
+    expect(createdAuction.rows[0]).toMatchObject({
+      status: "draft",
+      approval_status: "pending",
+      reserved_quantity: 2,
+    });
+  });
+
+  it("rejects auction creation when requested quantity exceeds stock", async () => {
+    const startsAt = new Date(Date.now() + 60 * 1000).toISOString();
+    const endsAt = new Date(Date.now() + 3 * 60 * 1000).toISOString();
+    const response = await request(app)
+      .post("/create-auction")
+      .set("Cookie", sellerCookie)
+      .type("form")
+      .send({
+        productId,
+        title: "Phase7 Insufficient Auction Stock",
+        quantity: "1000",
+        unit: "kg",
+        startingPrice: "30",
+        minimumIncrement: "5",
+        startsAt,
+        endsAt,
+      });
+    expect(response.status).toBe(400);
+    const absent = await pool.query(
+      "SELECT id FROM auctions WHERE title='Phase7 Insufficient Auction Stock'",
+    );
+    expect(absent.rowCount).toBe(0);
+  });
+
+  it("searches, filters, sorts, paginates, and features auctions", async () => {
+    const live = await pool.query(
+      `INSERT INTO auctions
+       (farmer_id,product_id,title,category,quantity,unit,starting_price,minimum_increment,
+        registration_starts_at,starts_at,ends_at,status,approval_status,total_bids)
+       SELECT $1,$2,'Phase7 Discovery Auction ' || LPAD(series::text,2,'0'),
+              'discovery-category',1,'kg',20,1,
+              NOW()-INTERVAL '2 hours',NOW()-INTERVAL '1 hour',
+              NOW()+series*INTERVAL '1 day','live','approved',series
+       FROM generate_series(1,13) AS series
+       RETURNING id,title,total_bids`,
+      [farmerId, productId],
+    );
+    const upcoming = await pool.query(
+      `INSERT INTO auctions
+       (farmer_id,product_id,title,category,quantity,unit,starting_price,minimum_increment,
+        registration_starts_at,starts_at,ends_at,status,approval_status)
+       VALUES($1,$2,'Phase7 Upcoming Discovery','discovery-category',1,'kg',20,1,
+              NOW(),NOW()+INTERVAL '2 hours',NOW()+INTERVAL '3 hours','scheduled','approved')
+       RETURNING id`,
+      [farmerId, productId],
+    );
+    await pool.query(
+      `INSERT INTO auctions
+       (farmer_id,product_id,title,category,quantity,unit,starting_price,minimum_increment,
+        registration_starts_at,starts_at,ends_at,status,approval_status)
+       VALUES($1,$2,'Phase7 Ended Discovery','discovery-category',1,'kg',20,1,
+              NOW()-INTERVAL '3 hours',NOW()-INTERVAL '2 hours',NOW()-INTERVAL '1 hour','ended','approved'),
+             ($1,$2,'Phase7 Cancelled Discovery','discovery-category',1,'kg',20,1,
+              NOW()-INTERVAL '3 hours',NOW()-INTERVAL '2 hours',NOW()-INTERVAL '1 hour','cancelled','approved'),
+             ($1,$2,'Phase7 Rejected Discovery','discovery-category',1,'kg',20,1,
+              NOW()-INTERVAL '3 hours',NOW()-INTERVAL '2 hours',NOW()-INTERVAL '1 hour','cancelled','rejected')`,
+      [farmerId, productId],
+    );
+
+    const featuredId = live.rows.find(
+      (auction) => auction.total_bids === 13,
+    ).id;
+    const featureResponse = await request(app)
+      .post(`/admin/auctions/${featuredId}/feature`)
+      .set("Cookie", adminCookie)
+      .type("form")
+      .send({ isFeatured: "true" });
+    expect(featureResponse.status).toBe(302);
+
+    const filtered = await request(app).get(
+      "/auctions?q=discovery-category&status=live&category=discovery-category&district=Dhaka&sort=bid_count&page=1",
+    );
+    expect(filtered.status).toBe(200);
+    expect(filtered.text).toContain("13 auctions");
+    expect(filtered.text).toContain("Featured");
+    expect(filtered.text).toContain("Next");
+    expect(filtered.text.indexOf("Phase7 Discovery Auction 13")).toBeLessThan(
+      filtered.text.indexOf("Phase7 Discovery Auction 12"),
+    );
+    const endingSoon = await request(app).get(
+      "/auctions?q=discovery-category&status=live&sort=end_time",
+    );
+    expect(endingSoon.text.indexOf("Phase7 Discovery Auction 01")).toBeLessThan(
+      endingSoon.text.indexOf("Phase7 Discovery Auction 02"),
+    );
+    const newest = await request(app).get(
+      "/auctions?q=discovery-category&status=live&sort=newest",
+    );
+    expect(newest.text.indexOf("Phase7 Discovery Auction 13")).toBeLessThan(
+      newest.text.indexOf("Phase7 Discovery Auction 12"),
+    );
+
+    const nextPage = await request(app).get(
+      "/auctions?q=discovery-category&status=live&category=discovery-category&district=Dhaka&sort=bid_count&page=2",
+    );
+    expect(nextPage.status).toBe(200);
+    expect(nextPage.text).toContain("Phase7 Discovery Auction 01");
+
+    const upcomingPage = await request(app).get("/auctions?status=upcoming");
+    expect(upcomingPage.text).toContain("Phase7 Upcoming Discovery");
+    expect(upcomingPage.text).toContain("auction-badge upcoming");
+    const endedPage = await request(app).get("/auctions?status=ended");
+    expect(endedPage.text).toContain("Phase7 Ended Discovery");
+    expect(endedPage.text).toContain("auction-badge ended");
+    const cancelledPage = await request(app).get("/auctions?status=cancelled");
+    expect(cancelledPage.text).toContain("Phase7 Cancelled Discovery");
+    expect(cancelledPage.text).not.toContain("Phase7 Rejected Discovery");
+    const canceledAlias = await request(app).get("/auctions?status=canceled");
+    expect(canceledAlias.text).toContain("Phase7 Cancelled Discovery");
+    const rejectedPage = await request(app).get("/auctions?status=rejected");
+    expect(rejectedPage.text).toContain("Phase7 Rejected Discovery");
+
+    const upcomingDetail = await request(app).get(
+      `/auction/${upcoming.rows[0].id}`,
+    );
+    expect(upcomingDetail.text).toContain("AUCTION UPCOMING");
+    expect(upcomingDetail.text).toContain("Time Until Start");
+    const ended = await pool.query(
+      "SELECT id FROM auctions WHERE title='Phase7 Ended Discovery'",
+    );
+    const endedDetail = await request(app).get(`/auction/${ended.rows[0].id}`);
+    expect(endedDetail.text).toContain("AUCTION ENDED");
+    expect(endedDetail.text).not.toContain('class="time-number">--');
+
+    const home = await request(app).get("/");
+    expect(home.status).toBe(200);
+    expect(home.text).toContain("Featured Auctions");
+    expect(home.text).toContain("Phase7 Upcoming Discovery");
+    expect(home.text).toContain("Phase7 Ended Discovery");
+    expect(home.text).not.toContain("Batch #402");
+    expect(home.text).toContain("data-auction-countdown");
+    const empty = await request(app).get("/auctions?q=no-such-auction");
+    expect(empty.text).toContain("No auctions found");
+  });
+
+  it("masks reserve prices and supports audited admin auction controls", async () => {
+    const stockBefore = await pool.query(
+      "SELECT stock_quantity FROM products WHERE id=$1",
+      [productId],
+    );
+    await pool.query(
+      "UPDATE products SET stock_quantity=stock_quantity-1 WHERE id=$1",
+      [productId],
+    );
+    const auction = await pool.query(
+      `INSERT INTO auctions
+       (farmer_id,product_id,title,quantity,reserved_quantity,unit,starting_price,reserve_price,minimum_increment,
+        registration_starts_at,starts_at,ends_at,status,approval_status)
+       VALUES($1,$2,'Phase7 Admin Control Auction',1,1,'kg',30,500,5,
+              NOW()-INTERVAL '20 minutes',NOW()-INTERVAL '1 minute',NOW()+INTERVAL '10 minutes','live','approved')
+       RETURNING id`,
+      [farmerId, productId],
+    );
+    const auctionId = auction.rows[0].id;
+
+    const publicDetail = await request(app).get(`/auction/${auctionId}`);
+    expect(publicDetail.text).not.toContain("Reserve Price");
+    const sellerDetail = await request(app)
+      .get(`/auction/${auctionId}`)
+      .set("Cookie", sellerCookie);
+    expect(sellerDetail.text).toContain("Reserve Price");
+    const adminDetail = await request(app)
+      .get(`/auction/${auctionId}`)
+      .set("Cookie", adminCookie);
+    expect(adminDetail.text).toContain("Reserve Price");
+    const controlsPage = await request(app)
+      .get("/admin/auction-controls")
+      .set("Cookie", adminCookie);
+    expect(controlsPage.status).toBe(200);
+    expect(controlsPage.text).toContain("Phase7 Admin Control Auction");
+
+    const suspended = await request(app)
+      .post(`/admin/auctions/${auctionId}/suspend`)
+      .set("Cookie", adminCookie)
+      .send({ reason: "Fraud review" });
+    expect(suspended.status).toBe(302);
+    const suspendedBid = await placeBid(auctionId, buyerId, 600);
+    expect(suspendedBid.error).toMatch(/not live/);
+
+    const resumed = await request(app)
+      .post(`/admin/auctions/${auctionId}/resume`)
+      .set("Cookie", adminCookie);
+    expect(resumed.status).toBe(302);
+    const cancelled = await request(app)
+      .post(`/admin/auctions/${auctionId}/cancel`)
+      .set("Cookie", adminCookie)
+      .send({ reason: "Confirmed listing fraud" });
+    expect(cancelled.status).toBe(302);
+    const state = await pool.query(
+      "SELECT status,reserved_quantity FROM auctions WHERE id=$1",
+      [auctionId],
+    );
+    expect(state.rows[0]).toMatchObject({
+      status: "cancelled",
+      reserved_quantity: 0,
+    });
+    const stockAfter = await pool.query(
+      "SELECT stock_quantity FROM products WHERE id=$1",
+      [productId],
+    );
+    expect(stockAfter.rows[0].stock_quantity).toBe(
+      stockBefore.rows[0].stock_quantity,
+    );
+
+    const events = await request(app)
+      .get(`/admin/auctions/${auctionId}/events`)
+      .set("Cookie", adminCookie);
+    expect(events.status).toBe(200);
+    expect(events.text).toContain("suspended");
+    expect(events.text).toContain("resumed");
+    expect(events.text).toContain("admin_cancelled");
+    const csv = await request(app)
+      .get(`/admin/auctions/${auctionId}/bids.csv`)
+      .set("Cookie", adminCookie);
+    expect(csv.status).toBe(200);
+    expect(csv.text).toContain("bidder_email");
+  });
+
+  it("flags unusual bids and supports admin review", async () => {
+    const auction = await pool.query(
+      `INSERT INTO auctions
+       (farmer_id,product_id,title,quantity,unit,starting_price,minimum_increment,
+        registration_starts_at,starts_at,ends_at,status,current_bid)
+       VALUES($1,$2,'Phase7 Suspicious Bid',1,'kg',30,5,
+              NOW()-INTERVAL '20 minutes',NOW()-INTERVAL '1 minute',NOW()+INTERVAL '10 minutes','live',30)
+       RETURNING id`,
+      [farmerId, productId],
+    );
+    const result = await placeBid(auction.rows[0].id, buyerId, 350);
+    expect(result.success).toBe(true);
+    const flag = await pool.query(
+      "SELECT id,reason FROM auction_bid_flags WHERE auction_id=$1",
+      [auction.rows[0].id],
+    );
+    expect(flag.rowCount).toBe(1);
+    expect(flag.rows[0].reason).toContain("unusually_large_bid_jump");
+    const csv = await request(app)
+      .get(`/admin/auctions/${auction.rows[0].id}/bids.csv`)
+      .set("Cookie", adminCookie);
+    expect(csv.status).toBe(200);
+    expect(csv.text).toContain("phase7-buyer@example.test");
+    const review = await request(app)
+      .post(`/admin/auction-bid-flags/${flag.rows[0].id}/review`)
+      .set("Cookie", adminCookie)
+      .send({ action: "dismiss", details: "Reviewed; no action" });
+    expect(review.status).toBe(200);
   });
 
   it("supports a buyer bid and auction chat", async () => {
@@ -302,6 +786,15 @@ describe("auctions", () => {
       [farmerId, productId],
     );
     const auctionId = auctionRes.rows[0].id;
+
+    const anonymousBid = await request(app)
+      .post(`/auction/${auctionId}/bid`)
+      .send({ bidAmount: 35 });
+    expect(anonymousBid.status).toBe(401);
+    const anonymousChat = await request(app)
+      .post(`/auction/${auctionId}/message`)
+      .send({ message: "Anonymous message" });
+    expect(anonymousChat.status).toBe(401);
 
     const sellerBid = await request(app)
       .post(`/auction/${auctionId}/bid`)
@@ -320,6 +813,57 @@ describe("auctions", () => {
       .set("Cookie", buyerCookie)
       .send({ message: "Phase7 auction chat" });
     expect(chat.status).toBe(200);
+    expect(chat.body.messageId).toBeTruthy();
+
+    const contactMessage = await request(app)
+      .post(`/auction/${auctionId}/message`)
+      .set("Cookie", buyerCookie)
+      .send({ message: "Contact me at 01712345678" });
+    expect(contactMessage.status).toBe(400);
+    const longMessage = await request(app)
+      .post(`/auction/${auctionId}/message`)
+      .set("Cookie", buyerCookie)
+      .send({ message: "x".repeat(501) });
+    expect(longMessage.status).toBe(400);
+
+    const htmlMessage = await request(app)
+      .post(`/auction/${auctionId}/message`)
+      .set("Cookie", buyerCookie)
+      .send({ message: "<script>alert(1)</script>" });
+    expect(htmlMessage.status).toBe(200);
+
+    const report = await request(app)
+      .post(`/auction/${auctionId}/messages/${chat.body.messageId}/report`)
+      .set("Cookie", sellerCookie)
+      .send({ reason: "Please review this message" });
+    expect(report.status).toBe(200);
+    const duplicateReport = await request(app)
+      .post(`/auction/${auctionId}/messages/${chat.body.messageId}/report`)
+      .set("Cookie", sellerCookie)
+      .send({ reason: "Duplicate report" });
+    expect(duplicateReport.status).toBe(409);
+    const forbiddenModeration = await request(app)
+      .get("/admin/auction-chat/reports")
+      .set("Cookie", buyerCookie);
+    expect(forbiddenModeration.status).toBe(403);
+    const moderationPage = await request(app)
+      .get("/admin/auction-chat/reports")
+      .set("Cookie", adminCookie);
+    expect(moderationPage.status).toBe(200);
+    const removal = await request(app)
+      .post(
+        `/admin/auction-chat/${auctionId}/messages/${chat.body.messageId}/delete`,
+      )
+      .set("Cookie", adminCookie);
+    expect(removal.status).toBe(200);
+    const moderationLog = await pool.query(
+      "SELECT action FROM auction_chat_moderation_logs WHERE message_id=$1 ORDER BY id",
+      [chat.body.messageId],
+    );
+    expect(moderationLog.rows.map((entry) => entry.action)).toEqual([
+      "message_reported",
+      "message_deleted",
+    ]);
 
     await pool.query(
       "UPDATE auctions SET status='ended',ends_at=NOW()-INTERVAL '1 minute' WHERE id=$1",
@@ -331,17 +875,299 @@ describe("auctions", () => {
       .send({ message: "Too late" });
     expect(endedChat.status).toBe(400);
 
+    const expiredLiveAuction = await pool.query(
+      `INSERT INTO auctions
+       (farmer_id,product_id,title,quantity,unit,starting_price,minimum_increment,
+        registration_starts_at,starts_at,ends_at,status)
+       VALUES($1,$2,'Phase7 Expired Live Chat',1,'kg',30,5,
+              NOW()-INTERVAL '20 minutes',NOW()-INTERVAL '10 minutes',NOW()-INTERVAL '1 second','live')
+       RETURNING id`,
+      [farmerId, productId],
+    );
+    const expiredChat = await request(app)
+      .post(`/auction/${expiredLiveAuction.rows[0].id}/message`)
+      .set("Cookie", buyerCookie)
+      .send({ message: "After final end" });
+    expect(expiredChat.status).toBe(400);
+
     const detail = await request(app).get(`/auction/${auctionId}`);
     expect(detail.status).toBe(200);
+    expect(detail.text).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
+    expect(detail.text).not.toContain("<script>alert(1)</script>");
+    expect(detail.text).toContain("[Message removed by moderator]");
+    const bidHistory = detail.text.match(
+      /<tbody id="bidHistory">([\s\S]*?)<\/tbody>/,
+    )?.[1];
+    expect(bidHistory).toContain("Anonymous bidder");
+    expect(bidHistory).not.toContain("Phase7 Buyer");
+  });
+
+  it("enforces the reserve floor and prevents bid history updates", async () => {
+    const auction = await pool.query(
+      `INSERT INTO auctions
+       (farmer_id,product_id,title,quantity,unit,starting_price,reserve_price,minimum_increment,
+        registration_starts_at,starts_at,ends_at,status,current_bid)
+       VALUES($1,$2,'Phase7 Secure Reserve',1,'kg',30,50,5,
+              NOW()-INTERVAL '20 minutes',NOW()-INTERVAL '1 minute',NOW()+INTERVAL '10 minutes','live',30)
+       RETURNING id`,
+      [farmerId, productId],
+    );
+    const auctionId = auction.rows[0].id;
+
+    const belowReserve = await placeBid(auctionId, buyerId, 45);
+    expect(belowReserve.error).toMatch(/Minimum bid is 50/);
+    const bidKey = "a1100000-0000-4000-8000-000000000001";
+    const accepted = await placeBid(auctionId, buyerId, 50, bidKey);
+    expect(accepted.success).toBe(true);
+    const replay = await placeBid(auctionId, buyerId, 50, bidKey);
+    expect(replay.idempotentReplay).toBe(true);
+    const changedReplay = await placeBid(auctionId, buyerId, 55, bidKey);
+    expect(changedReplay.status).toBe(409);
+    const bidCount = await pool.query(
+      "SELECT COUNT(*)::int AS count FROM bids WHERE auction_id=$1",
+      [auctionId],
+    );
+    expect(bidCount.rows[0].count).toBe(1);
+    await expect(
+      pool.query("UPDATE bids SET bid_amount=51 WHERE auction_id=$1", [
+        auctionId,
+      ]),
+    ).rejects.toThrow(/immutable/i);
+    await expect(
+      pool.query("DELETE FROM bids WHERE auction_id=$1", [auctionId]),
+    ).rejects.toThrow(/immutable/i);
+  });
+
+  it("rejects a bid below the current bid plus minimum increment", async () => {
+    const auction = await pool.query(
+      `INSERT INTO auctions
+       (farmer_id,product_id,title,quantity,unit,starting_price,minimum_increment,
+        registration_starts_at,starts_at,ends_at,status,current_bid)
+       VALUES($1,$2,'Phase12 Minimum Increment',1,'kg',30,10,
+              NOW()-INTERVAL '20 minutes',NOW()-INTERVAL '1 minute',NOW()+INTERVAL '10 minutes','live',30)
+       RETURNING id`,
+      [farmerId, productId],
+    );
+    const response = await placeBid(auction.rows[0].id, buyerId, 39);
+    expect(response.error).toBe("Minimum bid is 40");
+    const count = await pool.query(
+      "SELECT COUNT(*)::int AS count FROM bids WHERE auction_id=$1",
+      [auction.rows[0].id],
+    );
+    expect(count.rows[0].count).toBe(0);
+  });
+
+  it("loads older chat messages using a stable cursor", async () => {
+    const auction = await pool.query(
+      `INSERT INTO auctions
+       (farmer_id,product_id,title,quantity,unit,starting_price,minimum_increment,
+        registration_starts_at,starts_at,ends_at,status)
+       VALUES($1,$2,'Phase7 Paginated Chat',1,'kg',30,5,
+              NOW()-INTERVAL '20 minutes',NOW()-INTERVAL '1 minute',NOW()+INTERVAL '10 minutes','live')
+       RETURNING id`,
+      [farmerId, productId],
+    );
+    const auctionId = auction.rows[0].id;
+    await pool.query(
+      `INSERT INTO auction_messages(auction_id,user_id,message)
+       SELECT $1,$2,'history-' || item FROM generate_series(1,55) AS item`,
+      [auctionId, buyerId],
+    );
+    const detail = await request(app).get(`/auction/${auctionId}`);
+    const cursor = detail.text.match(
+      /id="loadOlderChat"[^>]*data-before="(\d+)"/,
+    )?.[1];
+    expect(cursor).toBeTruthy();
+    const older = await request(app).get(
+      `/auction/${auctionId}/messages?beforeId=${cursor}`,
+    );
+    expect(older.status).toBe(200);
+    expect(older.body.hasMore).toBe(false);
+    expect(older.body.messages.map((message) => message.message)).toEqual([
+      "history-1",
+      "history-2",
+      "history-3",
+      "history-4",
+      "history-5",
+    ]);
+  });
+
+  it("serializes simultaneous bids and rejects bids after the final end time", async () => {
+    const concurrentAuction = await pool.query(
+      `INSERT INTO auctions
+       (farmer_id,product_id,title,quantity,unit,starting_price,minimum_increment,
+        registration_starts_at,starts_at,ends_at,status,current_bid)
+       VALUES($1,$2,'Phase7 Concurrent Bids',1,'kg',30,5,
+              NOW()-INTERVAL '20 minutes',NOW()-INTERVAL '1 minute',NOW()+INTERVAL '10 minutes','live',30)
+       RETURNING id`,
+      [farmerId, productId],
+    );
+    const concurrentId = concurrentAuction.rows[0].id;
+    const bidResponses = await Promise.all([
+      request(app)
+        .post(`/auction/${concurrentId}/bid`)
+        .set("Cookie", buyerCookie)
+        .send({ bidAmount: 35 }),
+      request(app)
+        .post(`/auction/${concurrentId}/bid`)
+        .set("Cookie", buyerCookie)
+        .send({ bidAmount: 35 }),
+    ]);
+    expect(bidResponses.map((response) => response.status).sort()).toEqual([
+      200, 400,
+    ]);
+    const state = await pool.query(
+      `SELECT a.total_bids,a.current_bid,COUNT(b.id)::int AS history_count
+       FROM auctions a LEFT JOIN bids b ON b.auction_id=a.id
+       WHERE a.id=$1 GROUP BY a.id`,
+      [concurrentId],
+    );
+    expect(state.rows[0]).toMatchObject({
+      total_bids: 1,
+      current_bid: "35.00",
+      history_count: 1,
+    });
+
+    const expiredAuction = await pool.query(
+      `INSERT INTO auctions
+       (farmer_id,product_id,title,quantity,unit,starting_price,minimum_increment,
+        registration_starts_at,starts_at,ends_at,status)
+       VALUES($1,$2,'Phase7 Expired Bid',1,'kg',30,5,
+              NOW()-INTERVAL '20 minutes',NOW()-INTERVAL '10 minutes',NOW()-INTERVAL '1 second','live')
+       RETURNING id`,
+      [farmerId, productId],
+    );
+    const lateBid = await request(app)
+      .post(`/auction/${expiredAuction.rows[0].id}/bid`)
+      .set("Cookie", buyerCookie)
+      .send({ bidAmount: 35 });
+    expect(lateBid.status).toBe(400);
+  });
+
+  it("applies the anti-sniping window, repeat policy, reserve guard, and cap", async () => {
+    const createAuction = async (
+      title,
+      secondsRemaining,
+      windowMinutes = 2,
+      reservePrice = null,
+    ) =>
+      pool.query(
+        `INSERT INTO auctions
+         (farmer_id,product_id,title,quantity,unit,starting_price,reserve_price,minimum_increment,
+          registration_starts_at,starts_at,ends_at,status,current_bid,anti_sniping_minutes)
+         VALUES($1,$2,$3,1,'kg',30,$4,5,
+                NOW()-INTERVAL '20 minutes',NOW()-INTERVAL '1 minute',
+                NOW()+($5::double precision * INTERVAL '1 second'),'live',30,$6)
+         RETURNING id,ends_at,original_ends_at`,
+        [
+          farmerId,
+          productId,
+          title,
+          reservePrice,
+          secondsRemaining,
+          windowMinutes,
+        ],
+      );
+
+    const ended = await createAuction("Phase7 Zero Remaining", 0);
+    const zeroResult = await placeBid(ended.rows[0].id, buyerId, 35);
+    expect(zeroResult.error).toBe("Auction has ended");
+
+    const oneMinute = await createAuction("Phase7 One Minute", 60);
+    const firstBid = await placeBid(oneMinute.rows[0].id, buyerId, 35);
+    expect(new Date(firstBid.endsAt).getTime()).toBeGreaterThan(
+      new Date(oneMinute.rows[0].ends_at).getTime(),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    const repeatedBid = await placeBid(oneMinute.rows[0].id, buyerId, 40);
+    expect(new Date(repeatedBid.endsAt).getTime()).toBeGreaterThan(
+      new Date(firstBid.endsAt).getTime(),
+    );
+
+    const multipleMinutes = await createAuction("Phase7 Multiple Minutes", 180);
+    const unchangedBid = await placeBid(
+      multipleMinutes.rows[0].id,
+      buyerId,
+      35,
+    );
+    expect(new Date(unchangedBid.endsAt).getTime()).toBe(
+      new Date(multipleMinutes.rows[0].ends_at).getTime(),
+    );
+
+    const disabled = await createAuction("Phase7 No Extension", 30, 0);
+    const disabledBid = await placeBid(disabled.rows[0].id, buyerId, 35);
+    expect(new Date(disabledBid.endsAt).getTime()).toBe(
+      new Date(disabled.rows[0].ends_at).getTime(),
+    );
+
+    const reserve = await createAuction(
+      "Phase7 Reserve No Extension",
+      30,
+      2,
+      50,
+    );
+    const reserveBid = await placeBid(reserve.rows[0].id, buyerId, 50);
+    expect(new Date(reserveBid.endsAt).getTime()).toBe(
+      new Date(reserve.rows[0].ends_at).getTime(),
+    );
+
+    const capped = await createAuction("Phase7 Extension Cap", 30);
+    const baseline = await pool.query(
+      `UPDATE auctions SET original_ends_at=NOW()-INTERVAL '29 minutes'
+       WHERE id=$1 RETURNING original_ends_at,anti_sniping_max_extension_minutes`,
+      [capped.rows[0].id],
+    );
+    const capResult = await placeBid(capped.rows[0].id, buyerId, 35);
+    const maximumEnd =
+      new Date(baseline.rows[0].original_ends_at).getTime() +
+      Number(baseline.rows[0].anti_sniping_max_extension_minutes) * 60000;
+    expect(new Date(capResult.endsAt).getTime()).toBeLessThanOrEqual(
+      maximumEnd,
+    );
+    expect(new Date(capResult.endsAt).getTime()).toBeGreaterThan(
+      new Date(capped.rows[0].ends_at).getTime(),
+    );
+  });
+
+  it("awards a tied highest bid to the earliest bid time", async () => {
+    const auction = await pool.query(
+      `INSERT INTO auctions
+       (farmer_id,product_id,title,quantity,unit,starting_price,minimum_increment,
+        registration_starts_at,starts_at,ends_at,status,current_bid,highest_bidder_id,total_bids)
+       VALUES($1,$2,'Phase7 Tied Bids',1,'kg',30,5,
+              NOW()-INTERVAL '20 minutes',NOW()-INTERVAL '10 minutes',NOW()-INTERVAL '1 minute','live',40,$3,2)
+       RETURNING id`,
+      [farmerId, productId, buyerId],
+    );
+    await pool.query(
+      `INSERT INTO bids(auction_id,user_id,bid_amount,bid_time)
+       VALUES($1,$2,40,NOW()-INTERVAL '1 minute'),($1,$3,40,NOW()-INTERVAL '2 minutes')`,
+      [auction.rows[0].id, sellerId, buyerId],
+    );
+
+    await runAuctionLifecycle();
+    const winner = await pool.query(
+      "SELECT winner_id FROM auctions WHERE id=$1",
+      [auction.rows[0].id],
+    );
+    expect(winner.rows[0].winner_id).toBe(buyerId);
   });
 
   it("ends the auction and creates a winner order", async () => {
+    const stockBefore = await pool.query(
+      "SELECT stock_quantity FROM products WHERE id=$1",
+      [productId],
+    );
+    await pool.query(
+      "UPDATE products SET stock_quantity=stock_quantity-2 WHERE id=$1",
+      [productId],
+    );
     const auctionRes = await pool.query(
       `INSERT INTO auctions
-       (farmer_id,product_id,title,description,category,quantity,unit,
+       (farmer_id,product_id,title,description,category,quantity,reserved_quantity,unit,
         starting_price,reserve_price,minimum_increment,delivery_location,
         registration_starts_at,starts_at,ends_at,status,current_bid,highest_bidder_id,total_bids)
-       VALUES ($1,$2,'Phase7 Winning Auction','Test','vegetables',2,'kg',30,25,5,'Dhaka',NOW()-INTERVAL '20 minutes',NOW()-INTERVAL '10 minutes',NOW()-INTERVAL '1 minute','live',35,$3,1)
+       VALUES ($1,$2,'Phase7 Winning Auction','Test','vegetables',2,2,'kg',30,25,5,'Dhaka',NOW()-INTERVAL '20 minutes',NOW()-INTERVAL '10 minutes',NOW()-INTERVAL '1 minute','live',35,$3,1)
        RETURNING id`,
       [farmerId, productId, buyerId],
     );
@@ -366,20 +1192,358 @@ describe("auctions", () => {
     expect(history.status).toBe(200);
     expect(history.text).toContain("Phase7 Winning Auction");
 
+    const settlementPage = await request(app)
+      .get(`/auction/${auctionId}/settle`)
+      .set("Cookie", buyerCookie);
+    expect(settlementPage.status).toBe(200);
+    expect(settlementPage.text).toContain("Delivery address");
+
+    const settlementKey = "a2200000-0000-4000-8000-000000000002";
     const settled = await request(app)
+      .post(`/auction/${auctionId}/settle`)
+      .set("Cookie", buyerCookie)
+      .set("Idempotency-Key", settlementKey)
+      .send({
+        deliveryAddress: "Phase7 Winning Address",
+        paymentMethod: "cod",
+      });
+    expect(settled.status).toBe(200);
+    const settlementReplay = await request(app)
+      .post(`/auction/${auctionId}/settle`)
+      .set("Cookie", buyerCookie)
+      .set("Idempotency-Key", settlementKey)
+      .send({
+        deliveryAddress: "Phase7 Winning Address",
+        paymentMethod: "cod",
+      });
+    expect(settlementReplay.status).toBe(200);
+    expect(settlementReplay.body.idempotentReplay).toBe(true);
+
+    const order = await pool.query(
+      `SELECT auction_id,status,payment_method,payment_status,is_paid,shipment_id,current_location
+       FROM orders WHERE auction_id=$1`,
+      [auctionId],
+    );
+    expect(order.rowCount).toBe(1);
+    expect(order.rows[0]).toMatchObject({
+      auction_id: auctionId,
+      status: "Pending",
+      payment_method: "cod",
+      payment_status: "COD Collect",
+      is_paid: false,
+      shipment_id: null,
+      current_location: "Seller preparing shipment",
+    });
+    const item = await pool.query(
+      "SELECT quantity,price,subtotal FROM order_items WHERE order_id=(SELECT id FROM orders WHERE auction_id=$1)",
+      [auctionId],
+    );
+    expect(item.rows[0]).toMatchObject({
+      quantity: 2,
+      price: "17.50",
+      subtotal: "35.00",
+    });
+    const stockAfter = await pool.query(
+      "SELECT stock_quantity FROM products WHERE id=$1",
+      [productId],
+    );
+    expect(stockAfter.rows[0].stock_quantity).toBe(
+      stockBefore.rows[0].stock_quantity - 2,
+    );
+    const winnerState = await pool.query(
+      "SELECT payment_status,order_id FROM auction_winners WHERE auction_id=$1",
+      [auctionId],
+    );
+    expect(winnerState.rows[0]).toMatchObject({
+      payment_status: "order_created",
+      order_id: order.rows[0].auction_id ? expect.any(Number) : null,
+    });
+    const duplicate = await request(app)
       .post(`/auction/${auctionId}/settle`)
       .set("Cookie", buyerCookie)
       .send({
         deliveryAddress: "Phase7 Winning Address",
         paymentMethod: "cod",
       });
-    expect(settled.status).toBe(200);
-
-    const order = await pool.query(
-      "SELECT auction_id FROM orders WHERE auction_id=$1",
+    expect(duplicate.status).toBe(400);
+    const notifications = await pool.query(
+      `SELECT user_id,title FROM auction_notifications
+       WHERE auction_id=$1 AND title IN ('Auction order received','Auction order created')`,
       [auctionId],
     );
-    expect(order.rowCount).toBe(1);
+    expect(notifications.rows).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          user_id: sellerId,
+          title: "Auction order received",
+        }),
+        expect.objectContaining({
+          user_id: buyerId,
+          title: "Auction order created",
+        }),
+      ]),
+    );
+  });
+
+  it("supports prepaid failure, retry, and verified payment", async () => {
+    const stockBefore = await pool.query(
+      "SELECT stock_quantity FROM products WHERE id=$1",
+      [productId],
+    );
+    await pool.query(
+      "UPDATE products SET stock_quantity=stock_quantity-1 WHERE id=$1",
+      [productId],
+    );
+    const auction = await pool.query(
+      `INSERT INTO auctions
+       (farmer_id,product_id,title,quantity,reserved_quantity,unit,starting_price,minimum_increment,
+        registration_starts_at,starts_at,ends_at,status,current_bid,highest_bidder_id,total_bids)
+       VALUES($1,$2,'Phase7 Prepaid Winner',1,1,'kg',30,5,
+              NOW()-INTERVAL '20 minutes',NOW()-INTERVAL '10 minutes',NOW()-INTERVAL '1 minute','live',50,$3,1)
+       RETURNING id`,
+      [farmerId, productId, buyerId],
+    );
+    const auctionId = auction.rows[0].id;
+    await pool.query(
+      "INSERT INTO bids(auction_id,user_id,bid_amount,bid_time) VALUES($1,$2,50,NOW())",
+      [auctionId, buyerId],
+    );
+    await runAuctionLifecycle();
+
+    const settled = await request(app)
+      .post(`/auction/${auctionId}/settle`)
+      .set("Cookie", buyerCookie)
+      .send({
+        deliveryAddress: "Phase7 Prepaid Address",
+        paymentMethod: "bkash",
+      });
+    expect(settled.status).toBe(200);
+    const order = await pool.query(
+      "SELECT id,status,payment_status,is_paid FROM orders WHERE auction_id=$1",
+      [auctionId],
+    );
+    expect(order.rows[0]).toMatchObject({
+      status: "Pending Payment",
+      payment_status: "Pending Payment",
+      is_paid: false,
+    });
+    const adminQueue = await request(app)
+      .get("/admin/auction-payments")
+      .set("Cookie", adminCookie);
+    expect(adminQueue.status).toBe(200);
+    const pendingRetry = await request(app)
+      .post(`/auction/${auctionId}/payment/retry`)
+      .set("Cookie", buyerCookie);
+    expect(pendingRetry.status).toBe(409);
+
+    const failed = await request(app)
+      .post(`/admin/auction-payments/${order.rows[0].id}/fail`)
+      .set("Cookie", adminCookie)
+      .send({ details: "Provider declined test payment" });
+    expect(failed.status).toBe(200);
+    const retry = await request(app)
+      .post(`/auction/${auctionId}/payment/retry`)
+      .set("Cookie", buyerCookie);
+    expect(retry.status).toBe(200);
+    expect(retry.body.attemptNumber).toBe(2);
+
+    const confirmed = await request(app)
+      .post(`/admin/auction-payments/${order.rows[0].id}/confirm`)
+      .set("Cookie", adminCookie);
+    expect(confirmed.status).toBe(200);
+    const finalOrder = await pool.query(
+      "SELECT status,payment_status,is_paid FROM orders WHERE id=$1",
+      [order.rows[0].id],
+    );
+    expect(finalOrder.rows[0]).toMatchObject({
+      status: "Processing",
+      payment_status: "Paid",
+      is_paid: true,
+    });
+    const attempts = await pool.query(
+      "SELECT status FROM auction_winner_payment_attempts WHERE order_id=$1 ORDER BY attempt_number",
+      [order.rows[0].id],
+    );
+    expect(attempts.rows.map((attempt) => attempt.status)).toEqual([
+      "failed",
+      "succeeded",
+    ]);
+    const stockAfter = await pool.query(
+      "SELECT stock_quantity FROM products WHERE id=$1",
+      [productId],
+    );
+    expect(stockAfter.rows[0].stock_quantity).toBe(
+      stockBefore.rows[0].stock_quantity - 1,
+    );
+  });
+
+  it("settles a custom auction lot without a linked product", async () => {
+    const auction = await pool.query(
+      `INSERT INTO auctions
+       (farmer_id,title,description,quantity,reserved_quantity,unit,starting_price,minimum_increment,
+        registration_starts_at,starts_at,ends_at,status,current_bid,highest_bidder_id,total_bids)
+       VALUES($1,'Phase7 Custom Auction Lot','Custom produce lot',3,3,'boxes',30,5,
+              NOW()-INTERVAL '20 minutes',NOW()-INTERVAL '10 minutes',NOW()-INTERVAL '1 minute','live',90,$2,1)
+       RETURNING id`,
+      [farmerId, buyerId],
+    );
+    const auctionId = auction.rows[0].id;
+    await pool.query(
+      "INSERT INTO bids(auction_id,user_id,bid_amount,bid_time) VALUES($1,$2,90,NOW())",
+      [auctionId, buyerId],
+    );
+    await runAuctionLifecycle();
+    const settled = await request(app)
+      .post(`/auction/${auctionId}/settle`)
+      .set("Cookie", buyerCookie)
+      .send({
+        deliveryAddress: "Phase7 Custom Lot Address",
+        paymentMethod: "cod",
+      });
+    expect(settled.status).toBe(200);
+
+    const item = await pool.query(
+      `SELECT product_id,item_name,unit,quantity,price,subtotal
+       FROM order_items WHERE order_id=(SELECT id FROM orders WHERE auction_id=$1)`,
+      [auctionId],
+    );
+    expect(item.rows[0]).toMatchObject({
+      product_id: null,
+      item_name: "Phase7 Custom Auction Lot",
+      unit: "boxes",
+      quantity: 3,
+      price: "30.00",
+      subtotal: "90.00",
+    });
+    const buyerOrders = await request(app)
+      .get("/my-orders")
+      .set("Cookie", buyerCookie);
+    expect(buyerOrders.status).toBe(200);
+    expect(buyerOrders.text).toContain("Phase7 Custom Auction Lot");
+  });
+
+  it("expires an unpaid prepaid order and advances to the next bidder", async () => {
+    const stockBefore = await pool.query(
+      "SELECT stock_quantity FROM products WHERE id=$1",
+      [productId],
+    );
+    await pool.query(
+      "UPDATE products SET stock_quantity=stock_quantity-1 WHERE id=$1",
+      [productId],
+    );
+    const auction = await pool.query(
+      `INSERT INTO auctions
+       (farmer_id,product_id,title,quantity,reserved_quantity,unit,starting_price,minimum_increment,
+        registration_starts_at,starts_at,ends_at,status,current_bid,highest_bidder_id,total_bids)
+       VALUES($1,$2,'Phase7 Payment Fallback',1,1,'kg',30,5,
+              NOW()-INTERVAL '20 minutes',NOW()-INTERVAL '10 minutes',NOW()-INTERVAL '1 minute','live',60,$3,2)
+       RETURNING id`,
+      [farmerId, productId, buyerId],
+    );
+    const auctionId = auction.rows[0].id;
+    await pool.query(
+      `INSERT INTO bids(auction_id,user_id,bid_amount,bid_time)
+       VALUES($1,$2,60,NOW()-INTERVAL '2 minutes'),($1,$3,55,NOW()-INTERVAL '1 minute')`,
+      [auctionId, buyerId, adminId],
+    );
+    await runAuctionLifecycle();
+    const order = await request(app)
+      .post(`/auction/${auctionId}/settle`)
+      .set("Cookie", buyerCookie)
+      .send({
+        deliveryAddress: "Phase7 Expiring Address",
+        paymentMethod: "card",
+      });
+    expect(order.status).toBe(200);
+    await pool.query(
+      "UPDATE auction_winners SET payment_deadline=NOW()-INTERVAL '1 second' WHERE auction_id=$1",
+      [auctionId],
+    );
+    await runAuctionLifecycle();
+
+    const currentWinner = await pool.query(
+      `SELECT a.winner_id,a.reserved_quantity,w.payment_status,w.order_id
+       FROM auctions a JOIN auction_winners w ON w.auction_id=a.id
+       WHERE a.id=$1`,
+      [auctionId],
+    );
+    expect(currentWinner.rows[0]).toMatchObject({
+      winner_id: adminId,
+      reserved_quantity: 1,
+      payment_status: "pending",
+      order_id: null,
+    });
+    const orderState = await pool.query(
+      "SELECT status,payment_status FROM orders WHERE auction_id=$1",
+      [auctionId],
+    );
+    expect(orderState.rows[0]).toMatchObject({
+      status: "Cancelled",
+      payment_status: "Expired",
+    });
+    const stockAfter = await pool.query(
+      "SELECT stock_quantity FROM products WHERE id=$1",
+      [productId],
+    );
+    expect(stockAfter.rows[0].stock_quantity).toBe(
+      stockBefore.rows[0].stock_quantity - 1,
+    );
+    const expiredAttempt = await pool.query(
+      "SELECT winner_id,failure_reason FROM auction_winner_attempts WHERE auction_id=$1",
+      [auctionId],
+    );
+    expect(expiredAttempt.rows[0]).toMatchObject({
+      winner_id: buyerId,
+      failure_reason: "payment_deadline_expired",
+    });
+  });
+
+  it("releases reserved stock when an unpaid winner has no fallback", async () => {
+    const stockBefore = await pool.query(
+      "SELECT stock_quantity FROM products WHERE id=$1",
+      [productId],
+    );
+    await pool.query(
+      "UPDATE products SET stock_quantity=stock_quantity-1 WHERE id=$1",
+      [productId],
+    );
+    const auction = await pool.query(
+      `INSERT INTO auctions
+       (farmer_id,product_id,title,quantity,reserved_quantity,unit,starting_price,minimum_increment,
+        registration_starts_at,starts_at,ends_at,status,current_bid,highest_bidder_id,total_bids)
+       VALUES($1,$2,'Phase7 No Fallback',1,1,'kg',30,5,
+              NOW()-INTERVAL '20 minutes',NOW()-INTERVAL '10 minutes',NOW()-INTERVAL '1 minute','live',35,$3,1)
+       RETURNING id`,
+      [farmerId, productId, buyerId],
+    );
+    const auctionId = auction.rows[0].id;
+    await pool.query(
+      "INSERT INTO bids(auction_id,user_id,bid_amount,bid_time) VALUES($1,$2,35,NOW())",
+      [auctionId, buyerId],
+    );
+    await runAuctionLifecycle();
+    await pool.query(
+      "UPDATE auction_winners SET payment_deadline=NOW()-INTERVAL '1 second' WHERE auction_id=$1",
+      [auctionId],
+    );
+    await runAuctionLifecycle();
+
+    const state = await pool.query(
+      "SELECT status,winner_id,reserved_quantity FROM auctions WHERE id=$1",
+      [auctionId],
+    );
+    expect(state.rows[0]).toMatchObject({
+      status: "ended",
+      winner_id: null,
+      reserved_quantity: 0,
+    });
+    const stockAfter = await pool.query(
+      "SELECT stock_quantity FROM products WHERE id=$1",
+      [productId],
+    );
+    expect(stockAfter.rows[0].stock_quantity).toBe(
+      stockBefore.rows[0].stock_quantity,
+    );
   });
 });
 
@@ -419,15 +1583,25 @@ describe("Cold Hub workflow", () => {
     const hubId = hubRes.rows[0]?.id;
     if (!hubId) throw new Error("Cold Hub fixture missing");
 
+    const auctionRes = await pool.query(
+      `INSERT INTO auctions
+       (farmer_id,product_id,title,quantity,unit,starting_price,minimum_increment,
+        registration_starts_at,starts_at,ends_at,status,winner_id,winner_price)
+       VALUES($1,$2,'Phase9 Fulfillment Auction',2,'kg',30,5,
+              NOW()-INTERVAL '20 minutes',NOW()-INTERVAL '10 minutes',NOW()-INTERVAL '1 minute','ended',$3,80)
+       RETURNING id`,
+      [farmerId, productId, buyerId],
+    );
     const orderRes = await pool.query(
-      `INSERT INTO orders(user_id,farmer_id,total_price,delivery_address,status,payment_method,is_paid,payment_status,tracking_number,current_location)
-       VALUES($1,$2,150,'Phase7 Hub Test Address','Pending','cod',false,'COD Collect','CH-TEST-'||nextval('orders_id_seq'), 'Processing') RETURNING id`,
-      [buyerId, farmerId],
+      `INSERT INTO orders(user_id,farmer_id,auction_id,total_price,delivery_address,status,payment_method,is_paid,payment_status,tracking_number,current_location)
+       VALUES($1,$2,$3,80,'Phase9 Winner Delivery Address','Pending','cod',false,'COD Collect','CH-TEST-'||nextval('orders_id_seq'), 'Processing') RETURNING id`,
+      [buyerId, farmerId, auctionRes.rows[0].id],
     );
     const orderId = orderRes.rows[0].id;
 
     await pool.query(
-      "INSERT INTO order_items(order_id,product_id,quantity,price,subtotal) VALUES($1,$2,2,40,80)",
+      `INSERT INTO order_items(order_id,product_id,quantity,price,subtotal)
+       VALUES($1,$2,1,20,20),($1,$2,1,30,30),($1,$2,1,30,30)`,
       [orderId, productId],
     );
 
@@ -448,6 +1622,12 @@ describe("Cold Hub workflow", () => {
     );
     if (shipmentRes.rowCount === 0) throw new Error("Shipment was not created");
     const shipmentId = shipmentRes.rows[0].id;
+    const shipmentItem = await pool.query(
+      "SELECT id FROM shipment_items WHERE shipment_id=$1 ORDER BY id",
+      [shipmentId],
+    );
+    const [refundItemId, replacementItemId, acceptedItemId] =
+      shipmentItem.rows.map((item) => item.id);
 
     const hubLogin = await request(app)
       .post("/cold-hub/login")
@@ -465,13 +1645,69 @@ describe("Cold Hub workflow", () => {
       .set("Cookie", hubCookie)
       .type("form")
       .send({
-        decision: "Fully Approved",
+        decision: "Partially Approved",
+        [`accepted_${refundItemId}`]: "0",
+        [`rejected_${refundItemId}`]: "1",
+        [`remedy_${refundItemId}`]: "refund",
+        [`accepted_${replacementItemId}`]: "0",
+        [`rejected_${replacementItemId}`]: "1",
+        [`remedy_${replacementItemId}`]: "replacement",
+        [`accepted_${acceptedItemId}`]: "1",
+        [`rejected_${acceptedItemId}`]: "0",
+        [`remedy_${acceptedItemId}`]: "none",
         temperature: "4 C",
         freshnessRating: "5",
         digitalConfirmation: "on",
-        notes: "Phase7 QA passed",
+        notes: "Phase9 one unit rejected; partial refund required",
       });
     expect(quality.status).toBe(302);
+    const adjustment = await pool.query(
+      `SELECT id,remedy,quantity,refund_amount,status FROM order_fulfillment_adjustments
+       WHERE order_id=$1`,
+      [orderId],
+    );
+    const refundAdjustment = adjustment.rows.find(
+      (item) => item.remedy === "refund",
+    );
+    expect(refundAdjustment).toMatchObject({
+      remedy: "refund",
+      quantity: 1,
+      refund_amount: "20.00",
+      status: "pending",
+    });
+    const replacementAdjustment = adjustment.rows.find(
+      (item) => item.remedy === "replacement",
+    );
+    expect(replacementAdjustment).toMatchObject({
+      quantity: 1,
+      refund_amount: "0.00",
+      status: "pending",
+    });
+
+    const replacementSent = await request(app)
+      .post(
+        `/seller/orders/${orderId}/fulfillment-adjustments/${replacementAdjustment.id}/replacement`,
+      )
+      .set("Cookie", sellerCookie)
+      .send({ details: "Replacement parcel PHASE9-REPLACEMENT" });
+    expect(replacementSent.status).toBe(200);
+
+    const unauthorizedDispute = await request(app)
+      .post(`/cold-hub/shipments/${shipmentId}/dispute`)
+      .set("Cookie", sellerCookie)
+      .type("form")
+      .send({ reason: "This seller is not the order buyer" });
+    expect(unauthorizedDispute.status).toBe(403);
+    const dispute = await request(app)
+      .post(`/cold-hub/shipments/${shipmentId}/dispute`)
+      .set("Cookie", buyerCookie)
+      .type("form")
+      .send({ reason: "One unit was damaged and the refund is not visible" });
+    expect(dispute.status).toBe(302);
+    const disputeRecord = await pool.query(
+      "SELECT id FROM cold_hub_disputes WHERE shipment_id=$1 AND raised_by=$2 ORDER BY id DESC LIMIT 1",
+      [shipmentId, buyerId],
+    );
 
     const handoff = await request(app)
       .post(`/cold-hub/shipments/${shipmentId}/handoff`)
@@ -488,6 +1724,36 @@ describe("Cold Hub workflow", () => {
       .get(`/my-orders/${orderId}/track`)
       .set("Cookie", buyerCookie);
     expect(tracking.status).toBe(200);
+    expect(tracking.text).toContain("Phase9 Fulfillment Auction");
+    expect(tracking.text).toContain("refund");
+    expect(tracking.text).toContain("damaged");
+
+    const adminReviews = await request(app)
+      .get("/admin/fulfillment-reviews")
+      .set("Cookie", adminCookie);
+    expect(adminReviews.status).toBe(200);
+    expect(adminReviews.text).toContain("Phase9 Fulfillment Auction");
+    const refundProcessed = await request(app)
+      .post(`/admin/fulfillment-adjustments/${refundAdjustment.id}/refund`)
+      .set("Cookie", adminCookie)
+      .send({ details: "Refund reference PHASE9-REFUND" });
+    expect(refundProcessed.status).toBe(200);
+    const resolvedDispute = await request(app)
+      .post(`/admin/order-disputes/${disputeRecord.rows[0].id}/resolve`)
+      .set("Cookie", adminCookie)
+      .send({
+        decision: "resolve",
+        resolution: "Refund processed under PHASE9-REFUND",
+      });
+    expect(resolvedDispute.status).toBe(200);
+    const finalDispute = await pool.query(
+      "SELECT status,resolution FROM cold_hub_disputes WHERE id=$1",
+      [disputeRecord.rows[0].id],
+    );
+    expect(finalDispute.rows[0]).toMatchObject({
+      status: "resolved",
+      resolution: "Refund processed under PHASE9-REFUND",
+    });
   });
 });
 
@@ -529,5 +1795,151 @@ describe("reviews and uploads", () => {
       .field("stock_quantity", "5")
       .attach("image_file", Buffer.from("not an image"), "fake.txt");
     expect(response.status).toBe(400);
+  });
+});
+
+describe("auction chat sockets", () => {
+  it("authorizes one live room, rejoins after reconnect, and sends no ended chat", async () => {
+    const auctions = await pool.query(
+      `INSERT INTO auctions
+       (farmer_id,product_id,title,quantity,unit,starting_price,minimum_increment,
+        registration_starts_at,starts_at,ends_at,status)
+       VALUES($1,$2,'Phase7 Socket Chat One',1,'kg',30,5,
+              NOW()-INTERVAL '20 minutes',NOW()-INTERVAL '1 minute',NOW()+INTERVAL '10 minutes','live'),
+             ($1,$2,'Phase7 Socket Chat Two',1,'kg',30,5,
+              NOW()-INTERVAL '20 minutes',NOW()-INTERVAL '1 minute',NOW()+INTERVAL '10 minutes','live')
+       RETURNING id`,
+      [farmerId, productId],
+    );
+    const auctionId = auctions.rows[0].id;
+    const otherAuctionId = auctions.rows[1].id;
+    await new Promise((resolve) => httpServer.listen(0, resolve));
+    socketPort = httpServer.address().port;
+
+    const socket = connectSocket(`http://127.0.0.1:${socketPort}`, {
+      auth: {
+        auctionId,
+        roomToken: createAuctionChatToken(buyerId, auctionId),
+      },
+      extraHeaders: { Cookie: buyerCookie },
+      autoConnect: false,
+      reconnection: false,
+      transports: ["websocket"],
+    });
+    socket.on("connect", () => socket.emit("auction:join", auctionId));
+    try {
+      const connected = waitForSocketEvent(socket, "connect");
+      const joined = waitForSocketEvent(socket, "auction:joined");
+      socket.connect();
+      await connected;
+      expect((await joined).auctionId).toBe(auctionId);
+
+      const bidUpdate = waitForSocketEvent(socket, "bid:update");
+      const bidResponse = await fetch(
+        `http://127.0.0.1:${socketPort}/auction/${auctionId}/bid`,
+        {
+          method: "POST",
+          headers: {
+            Cookie: buyerCookie,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ bidAmount: 35 }),
+        },
+      );
+      expect(bidResponse.status).toBe(200);
+      expect((await bidUpdate).bidAmount).toBe(35);
+
+      const denied = waitForSocketEvent(socket, "auction:join:error");
+      socket.emit("auction:join", otherAuctionId);
+      expect((await denied).message).toContain("denied");
+
+      const firstMessage = waitForSocketEvent(socket, "chat:update");
+      const livePost = await fetch(
+        `http://127.0.0.1:${socketPort}/auction/${auctionId}/message`,
+        {
+          method: "POST",
+          headers: {
+            Cookie: buyerCookie,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ message: "Socket live message" }),
+        },
+      );
+      expect(livePost.status).toBe(200);
+      expect((await firstMessage).message).toBe("Socket live message");
+
+      socket.disconnect();
+      const reconnected = waitForSocketEvent(socket, "connect");
+      const rejoined = waitForSocketEvent(socket, "auction:joined");
+      socket.connect();
+      await reconnected;
+      expect((await rejoined).auctionId).toBe(auctionId);
+
+      const updates = [];
+      socket.on("chat:update", (message) => updates.push(message));
+      const secondMessage = waitForSocketEvent(socket, "chat:update");
+      const reconnectPost = await fetch(
+        `http://127.0.0.1:${socketPort}/auction/${auctionId}/message`,
+        {
+          method: "POST",
+          headers: {
+            Cookie: buyerCookie,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ message: "Socket reconnected message" }),
+        },
+      );
+      expect(reconnectPost.status).toBe(200);
+      expect((await secondMessage).message).toBe("Socket reconnected message");
+
+      await pool.query(
+        "UPDATE auctions SET ends_at=NOW()-INTERVAL '1 second' WHERE id=$1",
+        [auctionId],
+      );
+      const updateCount = updates.length;
+      const endedPost = await fetch(
+        `http://127.0.0.1:${socketPort}/auction/${auctionId}/message`,
+        {
+          method: "POST",
+          headers: {
+            Cookie: buyerCookie,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ message: "Socket after end" }),
+        },
+      );
+      expect(endedPost.status).toBe(400);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(updates).toHaveLength(updateCount);
+    } finally {
+      socket.disconnect();
+    }
+  });
+});
+
+describe("admin account controls", () => {
+  it("suspends an existing account session and can restore the account", async () => {
+    const accountPage = await request(app)
+      .get("/admin/accounts")
+      .set("Cookie", adminCookie);
+    expect(accountPage.status).toBe(200);
+    expect(accountPage.text).toContain("phase7-buyer@example.test");
+
+    const suspended = await request(app)
+      .post(`/admin/accounts/${buyerId}/suspension`)
+      .set("Cookie", adminCookie)
+      .send({ suspended: true, reason: "Confirmed auction fraud test" });
+    expect(suspended.status).toBe(200);
+    const blocked = await request(app)
+      .get("/auction-history")
+      .set("Cookie", buyerCookie);
+    expect(blocked.status).toBe(403);
+
+    const restored = await request(app)
+      .post(`/admin/accounts/${buyerId}/suspension`)
+      .set("Cookie", adminCookie)
+      .send({ suspended: false });
+    expect(restored.status).toBe(200);
+    expect(restored.body.isSuspended).toBe(false);
   });
 });

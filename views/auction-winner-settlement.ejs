@@ -1,0 +1,87 @@
+<%- include("partials/header.ejs") %>
+<section class="page-header">
+  <div class="container">
+    <h1 class="page-title">Winner Settlement</h1>
+    <p class="page-subtitle"><%= winner.title %></p>
+  </div>
+</section>
+<section class="cart-page">
+  <div class="container">
+    <p><strong>Winning price:</strong> ৳<%= Number(winner.winning_bid).toFixed(2) %></p>
+    <p><strong>Payment deadline:</strong> <%= new Date(winner.payment_deadline).toLocaleString() %></p>
+
+    <% if (winner.payment_status === 'expired') { %>
+      <div class="info-card"><h2>Settlement expired</h2><p>The payment deadline passed. The next eligible bidder may have been selected.</p></div>
+    <% } else if (winner.order_id) { %>
+      <div class="info-card" style="padding:20px;max-width:760px">
+        <h2>Order #<%= winner.order_id %></h2>
+        <p><strong>Order status:</strong> <%= winner.order_status %></p>
+        <p><strong>Payment:</strong> <%= winner.order_payment_status %></p>
+        <p><strong>Delivery address:</strong> <%= winner.delivery_address %></p>
+        <p><strong>Shipment:</strong> <%= winner.shipment_status || (winner.shipment_id ? 'Processing' : 'Not shipped yet') %></p>
+        <% if (winner.tracking_number) { %><p><strong>Tracking:</strong> <%= winner.tracking_number %></p><% } %>
+        <% if (winner.payment_method === 'cod') { %>
+          <p>Cash on delivery selected. The seller will prepare shipment.</p>
+        <% } else if (winner.is_paid) { %>
+          <p>Prepaid payment verified.</p>
+        <% } else { %>
+          <p>Prepaid order is awaiting payment verification. Contact support if your payment attempt failed.</p>
+          <% if (attempts.length) { %>
+            <h3>Payment attempts</h3>
+            <table style="width:100%;border-collapse:collapse">
+              <thead><tr><th>Attempt</th><th>Method</th><th>Status</th><th>Time</th></tr></thead>
+              <tbody><% attempts.forEach((attempt) => { %><tr><td><%= attempt.attempt_number %></td><td><%= attempt.payment_method %></td><td><%= attempt.status %></td><td><%= new Date(attempt.created_at).toLocaleString() %></td></tr><% }) %></tbody>
+            </table>
+          <% } %>
+          <% if (attempts.length && attempts[0].status === 'failed' && new Date(winner.payment_deadline) > new Date()) { %>
+            <button id="retryPayment" class="btn btn-primary" type="button">Retry payment</button>
+          <% } %>
+        <% } %>
+        <a class="btn btn-outline" href="/my-orders">My orders</a>
+      </div>
+    <% } else { %>
+      <form id="winnerSettlementForm" class="application-form-card" style="max-width:680px;padding:24px">
+        <label for="deliveryAddress">Delivery address</label>
+        <textarea id="deliveryAddress" name="deliveryAddress" minlength="5" maxlength="1000" required style="width:100%;min-height:100px;margin:8px 0 18px"></textarea>
+        <label for="paymentMethod">Payment method</label>
+        <select id="paymentMethod" name="paymentMethod" required style="width:100%;padding:12px;margin:8px 0 18px">
+          <option value="cod">Cash on delivery</option>
+          <option value="bkash">bKash prepaid</option>
+          <option value="nagad">Nagad prepaid</option>
+          <option value="card">Card prepaid</option>
+          <option value="bank">Bank prepaid</option>
+        </select>
+        <button class="btn btn-primary" type="submit">Create auction order</button>
+        <p id="settlementError" role="alert"></p>
+      </form>
+    <% } %>
+  </div>
+</section>
+<script>
+const settlementForm = document.getElementById('winnerSettlementForm');
+const csrfToken = document.querySelector('meta[name="csrf-token"]')?.content || '';
+const settlementIdempotencyKey = crypto.randomUUID();
+if (settlementForm) settlementForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const response = await fetch('/auction/<%= winner.id %>/settle', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken, 'Idempotency-Key': settlementIdempotencyKey },
+    body: JSON.stringify(Object.fromEntries(new FormData(settlementForm))),
+  });
+  const result = await response.json();
+  if (response.ok) location.reload();
+  else document.getElementById('settlementError').textContent = result.message || 'Unable to create order';
+});
+const retryButton = document.getElementById('retryPayment');
+if (retryButton) retryButton.addEventListener('click', async () => {
+  retryButton.disabled = true;
+  const response = await fetch('/auction/<%= winner.id %>/payment/retry', { method: 'POST', headers: { 'X-CSRF-Token': csrfToken } });
+  const result = await response.json();
+  if (response.ok) location.reload();
+  else {
+    alert(result.message || 'Unable to retry payment');
+    retryButton.disabled = false;
+  }
+});
+</script>
+<%- include("partials/footer.ejs") %>

@@ -1,0 +1,31 @@
+<%- include("partials/header.ejs") %>
+<section class="page-header">
+  <div class="container">
+    <h1 class="page-title">Active Bids</h1>
+    <p class="page-subtitle">Auctions you have bid on that are still live</p>
+  </div>
+</section>
+<section class="cart-page">
+  <div class="container">
+    <% if (!auctions.length) { %>
+      <div class="auction-empty-state"><h2>No active bids</h2><p>Your live bids will appear here.</p><a class="btn btn-outline" href="/auctions?status=live">Browse live auctions</a></div>
+    <% } else { %>
+      <div class="bid-history-table">
+        <table style="width:100%;border-collapse:collapse">
+          <thead><tr><th>Auction</th><th>Your highest bid</th><th>Current bid</th><th>Bid count</th><th>Ends</th><th></th></tr></thead>
+          <tbody><% auctions.forEach((auction) => { %>
+            <tr>
+              <td><strong><%= auction.title %></strong><br><small><%= auction.farm_name %></small></td>
+              <td>৳<%= Number(auction.my_highest_bid).toFixed(2) %></td>
+              <td>৳<%= Number(auction.current_bid).toFixed(2) %></td>
+              <td><%= auction.total_bids %></td>
+              <td><%= new Date(auction.ends_at).toLocaleString() %></td>
+              <td><a class="btn btn-primary" href="/auction/<%= auction.id %>">View auction</a></td>
+            </tr>
+          <% }) %></tbody>
+        </table>
+      </div>
+    <% } %>
+  </div>
+</section>
+<%- include("partials/footer.ejs") %>

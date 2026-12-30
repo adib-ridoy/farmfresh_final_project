@@ -1,0 +1,82 @@
+<%- include("partials/header.ejs") %>
+<section class="page-header">
+  <div class="container">
+    <h1 class="page-title">Fulfillment Reviews</h1>
+    <p class="page-subtitle">Resolve buyer disputes and review partial refunds</p>
+  </div>
+</section>
+<section class="cart-page">
+  <div class="container">
+    <h2>Pending disputes</h2>
+    <% if (!disputes.length) { %><p>No pending delivery disputes.</p><% } else { %>
+      <table style="width:100%;border-collapse:collapse">
+        <thead><tr><th>Order</th><th>Auction</th><th>Buyer</th><th>Seller</th><th>Reason</th><th>Opened</th><th>Resolution</th></tr></thead>
+        <tbody><% disputes.forEach(dispute => { %>
+          <tr>
+            <td><a href="/my-orders/<%= dispute.order_id %>/track">#<%= dispute.order_id %></a></td>
+            <td><%= dispute.auction_title || 'Marketplace order' %></td>
+            <td><%= dispute.buyer_name %></td>
+            <td><%= dispute.seller_name %></td>
+            <td><%= dispute.reason %></td>
+            <td><%= new Date(dispute.created_at).toLocaleString() %></td>
+            <td><form class="dispute-resolution" data-id="<%= dispute.id %>"><textarea name="resolution" minlength="5" maxlength="2000" placeholder="Resolution details" required></textarea><select name="decision"><option value="resolve">Resolve</option><option value="dismiss">Dismiss</option></select><button class="btn btn-primary" type="submit">Save</button></form></td>
+          </tr>
+        <% }) %></tbody>
+      </table>
+    <% } %>
+
+    <h2 style="margin-top:36px">Pending partial refunds</h2>
+    <% if (!refunds.length) { %><p>No pending refunds.</p><% } else { %>
+      <table style="width:100%;border-collapse:collapse">
+        <thead><tr><th>Order</th><th>Auction</th><th>Buyer</th><th>Rejected quantity</th><th>Refund</th><th>Details</th><th>Action</th></tr></thead>
+        <tbody><% refunds.forEach(refund => { %>
+          <tr>
+            <td><a href="/my-orders/<%= refund.order_id %>/track">#<%= refund.order_id %></a></td>
+            <td><%= refund.auction_title || 'Marketplace order' %></td>
+            <td><%= refund.buyer_name %></td>
+            <td><%= refund.quantity %> <%= refund.unit || '' %> <%= refund.product_name %></td>
+            <td>৳<%= Number(refund.refund_amount).toFixed(2) %></td>
+            <td><%= refund.details || '-' %></td>
+            <td><button class="btn btn-outline refund-processed" data-id="<%= refund.id %>" type="button">Mark processed</button></td>
+          </tr>
+        <% }) %></tbody>
+      </table>
+    <% } %>
+  </div>
+</section>
+<script>
+async function sendReview(url, payload) {
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.message || 'Unable to save review');
+}
+document.querySelectorAll('.dispute-resolution').forEach(form => {
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    const data = Object.fromEntries(new FormData(form));
+    try {
+      await sendReview(`/admin/order-disputes/${form.dataset.id}/resolve`, data);
+      location.reload();
+    } catch (error) {
+      alert(error.message);
+    }
+  });
+});
+document.querySelectorAll('.refund-processed').forEach(button => {
+  button.addEventListener('click', async () => {
+    const details = prompt('Refund reference or processing note (optional):');
+    if (details === null) return;
+    try {
+      await sendReview(`/admin/fulfillment-adjustments/${button.dataset.id}/refund`, { details });
+      location.reload();
+    } catch (error) {
+      alert(error.message);
+    }
+  });
+});
+</script>
+<%- include("partials/footer.ejs") %>

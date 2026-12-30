@@ -1,50 +1,58 @@
 <%- include("partials/header.ejs") %>
 <section class="page-header">
   <div class="container">
-    <h1 class="page-title">Live Auctions</h1>
-    <p class="page-subtitle">Bid on bulk produce directly from verified farmers</p>
-    <nav class="breadcrumb">
-      <a href="/" class="breadcrumb-link">Home</a>
-      <span class="breadcrumb-separator">/</span>
-      <span class="breadcrumb-current">Auctions</span>
-    </nav>
+    <h1 class="page-title">Auction Marketplace</h1>
+    <p class="page-subtitle">Discover current bids, upcoming lots, and auction results</p>
+    <nav class="breadcrumb"><a href="/" class="breadcrumb-link">Home</a><span class="breadcrumb-separator">/</span><span class="breadcrumb-current">Auctions</span></nav>
   </div>
 </section>
 
 <section class="cart-page">
   <div class="container">
-    <div style="display:flex; gap:10px; margin-bottom:20px;">
-      <a class="btn btn-outline" href="/auctions">All</a>
-      <a class="btn btn-outline" href="/auctions?status=scheduled">Upcoming</a>
-      <a class="btn btn-outline" href="/auctions?status=live">Live</a>
-      <a class="btn btn-outline" href="/auctions?status=ended">Ended</a>
+    <div class="auction-discovery-actions">
       <% if (user?.role === 'seller') { %>
         <a class="btn btn-primary" href="/create-auction">Create Auction</a>
         <a class="btn btn-outline" href="/seller/auctions">My Auctions</a>
       <% } %>
+      <% if (user?.role === 'admin') { %>
+        <a class="btn btn-outline" href="/admin/auctions">Review auctions</a>
+      <% } %>
     </div>
-    <% if (!auctions || auctions.length === 0) { %>
-      <p>No auctions available.</p>
+    <form class="auction-filter-bar" method="get" action="/auctions">
+      <label>Search<input type="search" name="q" value="<%= filters.query %>" placeholder="Title or category"></label>
+      <label>Status<select name="status">
+        <option value="" <%= !filters.status ? 'selected' : '' %>>All states</option>
+        <option value="live" <%= filters.status === 'live' ? 'selected' : '' %>>Live</option>
+        <option value="upcoming" <%= filters.status === 'upcoming' ? 'selected' : '' %>>Upcoming</option>
+        <option value="ended" <%= filters.status === 'ended' ? 'selected' : '' %>>Ended</option>
+        <option value="cancelled" <%= filters.status === 'cancelled' ? 'selected' : '' %>>Cancelled</option>
+        <option value="rejected" <%= filters.status === 'rejected' ? 'selected' : '' %>>Rejected</option>
+      </select></label>
+      <label>Category<select name="category"><option value="">All categories</option><% categories.forEach(category => { %><option value="<%= category %>" <%= filters.category === category ? 'selected' : '' %>><%= category %></option><% }) %></select></label>
+      <label>District<select name="district"><option value="">All districts</option><% districts.forEach(district => { %><option value="<%= district %>" <%= filters.district === district ? 'selected' : '' %>><%= district %></option><% }) %></select></label>
+      <label>Sort<select name="sort"><option value="recommended" <%= filters.sort === 'recommended' ? 'selected' : '' %>>Recommended</option><option value="end_time" <%= filters.sort === 'end_time' ? 'selected' : '' %>>Ending soon</option><option value="bid_count" <%= filters.sort === 'bid_count' ? 'selected' : '' %>>Most bids</option><option value="newest" <%= filters.sort === 'newest' ? 'selected' : '' %>>Newest</option></select></label>
+      <button class="btn btn-primary" type="submit">Apply filters</button>
+      <a class="btn btn-outline" href="/auctions">Clear</a>
+    </form>
+
+    <div class="auction-discovery-summary"><%= total %> auctions<% if (totalPages > 1) { %> · Page <%= page %> of <%= totalPages %><% } %></div>
+    <% if (!auctions.length) { %>
+      <% const emptyMessages = { live: 'No live auctions match these filters.', upcoming: 'No upcoming auctions match these filters.', ended: 'No ended auctions match these filters.', cancelled: 'No cancelled auctions match these filters.', rejected: 'No rejected auctions match these filters.' }; %>
+      <div class="auction-empty-state"><h2>No auctions found</h2><p><%= emptyMessages[filters.status] || 'Try changing your search or filters.' %></p></div>
     <% } else { %>
-      <div class="product-grid">
-        <% auctions.forEach(a => { %>
-          <article class="product-card">
-            <div class="product-image">
-              <img src="<%= a.image_url || 'data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%22400%22 height=%22200%22%3E%3Crect width=%22400%22 height=%22200%22 fill=%22%23e8f5e9%22/%3E%3Ctext x=%2250%25%22 y=%2250%25%22 dominant-baseline=%22middle%22 text-anchor=%22middle%22 font-family=%22Arial%22 font-size=%2224%22 fill=%22%232ecc71%22%3EAuction%3C/text%3E%3C/svg%3E' %>" alt="<%= a.title %>" onerror="this.onerror=null;this.style.display='none'">
-              <span class="badge badge-verified"><%= a.status %></span>
-            </div>
-            <div class="product-info">
-              <h3><a href="/auction/<%= a.id %>"><%= a.title %></a></h3>
-              <p>by <%= a.farm_name %></p>
-              <p>Quantity: <%= a.quantity %> <%= a.unit %></p>
-              <p>Current bid: ৳<%= a.current_bid || a.starting_price %></p>
-              <p>Ends: <%= new Date(a.ends_at).toLocaleString() %></p>
-              <a class="btn btn-primary btn-block" href="/auction/<%= a.id %>">View Auction</a>
-            </div>
-          </article>
-        <% }) %>
+      <div class="auction-grid">
+        <% auctions.forEach(auction => { %><%- include("partials/auction-card.ejs", { auction }) %><% }) %>
       </div>
+    <% } %>
+
+    <% if (totalPages > 1) { %>
+      <nav class="auction-pagination" aria-label="Auction pages">
+        <% if (previousUrl) { %><a class="btn btn-outline" href="<%= previousUrl %>">Previous</a><% } %>
+        <span>Page <%= page %> of <%= totalPages %></span>
+        <% if (nextUrl) { %><a class="btn btn-outline" href="<%= nextUrl %>">Next</a><% } %>
+      </nav>
     <% } %>
   </div>
 </section>
+<script src="/scripts/auction-countdown.js" defer></script>
 <%- include("partials/footer.ejs") %>

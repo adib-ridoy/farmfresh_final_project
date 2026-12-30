@@ -1,30 +1,38 @@
 import { appConfig } from "../config/app.js";
 import * as catalog from "../models/catalog.repository.js";
 import * as auctions from "../models/auction.repository.js";
+import { prepareAuctionForDisplay } from "../utils/auction-display.js";
 
 export async function home(req, res) {
   try {
-    await auctions.runAuctionLifecycle();
-    const [result, auctionResult] = await Promise.all([
+    const [result, auctionSections] = await Promise.all([
       catalog.findLatestProducts(8),
-      auctions.findAuctions(null),
+      auctions.findHomeAuctionSections(),
     ]);
-    const liveAndUpcoming = auctionResult.rows.filter((auction) =>
-      ["live", "scheduled"].includes(auction.status),
-    );
-    const recentAuctions = auctionResult.rows.filter(
-      (auction) => !["cancelled", "draft"].includes(auction.status),
-    );
-    const homeAuctions = (
-      liveAndUpcoming.length > 0 ? liveAndUpcoming : recentAuctions
-    ).slice(0, 6);
     res.render("index.ejs", {
       products: result.rows,
-      auctions: homeAuctions,
+      featuredAuctions: auctionSections.featuredAuctions.map((auction) =>
+        prepareAuctionForDisplay(auction),
+      ),
+      liveAuctions: auctionSections.liveAuctions.map((auction) =>
+        prepareAuctionForDisplay(auction),
+      ),
+      upcomingAuctions: auctionSections.upcomingAuctions.map((auction) =>
+        prepareAuctionForDisplay(auction),
+      ),
+      endedAuctions: auctionSections.endedAuctions.map((auction) =>
+        prepareAuctionForDisplay(auction),
+      ),
     });
   } catch (err) {
     console.error("Home products fetch error", err);
-    res.render("index.ejs", { products: [], auctions: [] });
+    res.render("index.ejs", {
+      products: [],
+      featuredAuctions: [],
+      liveAuctions: [],
+      upcomingAuctions: [],
+      endedAuctions: [],
+    });
   }
 }
 

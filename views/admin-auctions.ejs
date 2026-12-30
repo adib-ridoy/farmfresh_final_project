@@ -1,0 +1,42 @@
+<%- include("partials/header.ejs") %>
+<section class="page-header">
+  <div class="container">
+    <h1 class="page-title">Auction Approvals</h1>
+    <p class="page-subtitle">Review seller-submitted auctions</p>
+  </div>
+</section>
+<section class="cart-page">
+  <div class="container">
+    <% if (!auctions.length) { %>
+      <p>No auctions are awaiting approval.</p>
+    <% } else { %>
+      <table style="width:100%;border-collapse:collapse">
+        <thead><tr><th>Auction</th><th>Seller</th><th>Farm</th><th>Quantity</th><th>Submitted</th><th>Actions</th></tr></thead>
+        <tbody>
+          <% auctions.forEach((auction) => { %>
+            <tr>
+              <td><a href="/auction/<%= auction.id %>"><%= auction.title %></a></td>
+              <td><%= auction.seller_name %></td>
+              <td><%= auction.farm_name %></td>
+              <td><%= auction.quantity %> <%= auction.unit %></td>
+              <td><%= new Date(auction.created_at).toLocaleString() %></td>
+              <td>
+                <button class="btn btn-primary" type="button" onclick="reviewAuction(<%= auction.id %>, 'approve')">Approve</button>
+                <button class="btn btn-outline" type="button" onclick="reviewAuction(<%= auction.id %>, 'reject')">Reject</button>
+              </td>
+            </tr>
+          <% }) %>
+        </tbody>
+      </table>
+    <% } %>
+  </div>
+</section>
+<script>
+async function reviewAuction(id, action) {
+  const response = await fetch(`/admin/auctions/${id}/${action}`, { method: 'POST' });
+  const result = await response.json();
+  if (!response.ok) return alert(result.message || 'Unable to update auction');
+  location.reload();
+}
+</script>
+<%- include("partials/footer.ejs") %>
