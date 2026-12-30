@@ -81,9 +81,17 @@
                   </table>
                 </div>
                 <div class="order-footer" style="margin-top:16px; display:flex; gap:10px; border-top:1px solid #e5e7eb; padding-top:16px;">
-                  <button class="btn btn-outline" style="cursor:pointer;" onclick="alert('Mark as shipped functionality coming soon')">
-                    <i class="fas fa-check"></i> Mark as Shipped
-                  </button>
+                  <form action="/seller/orders/<%= order.id %>/ship" method="post" enctype="multipart/form-data" style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                    <select name="coldHubId" required style="padding:8px;border:1px solid #ddd;border-radius:6px;">
+                      <option value="">Select Cold Hub</option>
+                      <% hubs.forEach(hub => { %><option value="<%= hub.id %>"><%= hub.hub_name %> - <%= hub.district || hub.address %></option><% }) %>
+                    </select>
+                    <input name="packageCount" type="number" min="1" value="1" required style="width:90px;padding:8px;border:1px solid #ddd;border-radius:6px;" title="Package count">
+                    <input name="estimatedArrival" type="datetime-local" style="padding:8px;border:1px solid #ddd;border-radius:6px;">
+                    <input name="shipmentNotes" placeholder="Shipment notes" style="padding:8px;border:1px solid #ddd;border-radius:6px;">
+                    <input name="seller_image" type="file" accept="image/jpeg,image/png,image/webp" style="max-width:190px;">
+                    <button class="btn btn-outline" type="submit"><i class="fas fa-check"></i> Mark as Shipped</button>
+                  </form>
                   <button class="btn btn-text" style="cursor:pointer;" onclick="alert('View details functionality coming soon')">
                     <i class="fas fa-eye"></i> View Details
                   </button>

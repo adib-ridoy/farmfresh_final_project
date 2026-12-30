@@ -23,6 +23,7 @@
                 <div class="order-header" style="display:flex; justify-content:space-between; align-items:center;">
                   <div>
                     <strong>Order #<%= order.id %></strong>
+                  <div style="margin-top:6px"><a href="/my-orders/<%= order.id %>/track" class="btn btn-outline"><i class="fas fa-route"></i> Track Order</a></div>
                     <% if (order.auction_id) { %>
                       <div style="margin-top:6px;"><span class="badge badge-verified">Auction Win</span> <a href="/auction/<%= order.auction_id %>" style="color:#2ecc71;">View auction</a></div>
                     <% } %>

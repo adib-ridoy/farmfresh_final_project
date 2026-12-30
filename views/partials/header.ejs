@@ -48,6 +48,9 @@
                                     <i class="fas fa-store" style="margin-right:6px;"></i> Create Shop
                                 </a>
                             <% } %>
+                            <% if (user.role === 'cold_hub_employee') { %>
+                                <a href="/cold-hub/dashboard" class="dropdown-item" style="display:block; padding:10px 12px; color:#111; text-decoration:none;"><i class="fas fa-snowflake" style="margin-right:6px;"></i> Cold Hub Dashboard</a>
+                            <% } %>
                             <a href="/profile" class="dropdown-item" style="display:block; padding:10px 12px; color:#111; text-decoration:none;">My Profile</a>
                             <% if (user.role === 'seller') { %>
                                 <a href="/my-farm" class="dropdown-item" style="display:block; padding:10px 12px; color:#111; text-decoration:none;">My Farm</a>

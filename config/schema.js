@@ -87,6 +87,162 @@ CREATE TABLE IF NOT EXISTS order_items (
     subtotal DECIMAL(10, 2) NOT NULL
 );
 
+-- Cold Hub accounts and facilities
+CREATE TABLE IF NOT EXISTS cold_hubs (
+    id SERIAL PRIMARY KEY,
+    user_id INTEGER UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+    hub_name VARCHAR(255) NOT NULL,
+    owner_name VARCHAR(255) NOT NULL,
+    phone VARCHAR(30),
+    address TEXT NOT NULL,
+    district VARCHAR(100),
+    storage_capacity VARCHAR(255),
+    temperature_range VARCHAR(100),
+    covered_delivery_areas TEXT,
+    license_details TEXT,
+    certification_details TEXT,
+    is_active BOOLEAN NOT NULL DEFAULT TRUE,
+    is_verified BOOLEAN NOT NULL DEFAULT FALSE,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS cold_hub_users (
+    id SERIAL PRIMARY KEY,
+    cold_hub_id INTEGER NOT NULL REFERENCES cold_hubs(id) ON DELETE CASCADE,
+    user_id INTEGER NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+    name VARCHAR(255) NOT NULL,
+    role VARCHAR(50) NOT NULL DEFAULT 'cold_hub_employee',
+    is_active BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS cold_hub_shipments (
+    id SERIAL PRIMARY KEY,
+    shipment_number VARCHAR(50) NOT NULL UNIQUE,
+    order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+    seller_id INTEGER NOT NULL REFERENCES users(id),
+    cold_hub_id INTEGER REFERENCES cold_hubs(id) ON DELETE SET NULL,
+    status VARCHAR(50) NOT NULL DEFAULT 'Pending Hub Receipt',
+    package_count INTEGER NOT NULL DEFAULT 1,
+    shipment_notes TEXT,
+    seller_image_url VARCHAR(500),
+    estimated_arrival TIMESTAMP,
+    received_at TIMESTAMP,
+    received_by INTEGER REFERENCES users(id),
+    quality_status VARCHAR(50),
+    ready_at TIMESTAMP,
+    handed_at TIMESTAMP,
+    handoff_reference VARCHAR(100),
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS shipment_items (
+    id SERIAL PRIMARY KEY,
+    shipment_id INTEGER NOT NULL REFERENCES cold_hub_shipments(id) ON DELETE CASCADE,
+    order_item_id INTEGER REFERENCES order_items(id) ON DELETE SET NULL,
+    product_id INTEGER REFERENCES products(id) ON DELETE SET NULL,
+    product_name VARCHAR(255) NOT NULL,
+    quantity INTEGER NOT NULL,
+    unit VARCHAR(50),
+    weight DECIMAL(10, 2),
+    accepted_quantity INTEGER,
+    rejected_quantity INTEGER,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS quality_assurances (
+    id SERIAL PRIMARY KEY,
+    shipment_id INTEGER NOT NULL UNIQUE REFERENCES cold_hub_shipments(id) ON DELETE CASCADE,
+    employee_id INTEGER NOT NULL REFERENCES users(id),
+    decision VARCHAR(50) NOT NULL,
+    temperature VARCHAR(100),
+    freshness_rating INTEGER CHECK (freshness_rating BETWEEN 1 AND 5),
+    appearance_status VARCHAR(100),
+    packaging_status VARCHAR(100),
+    moisture_status VARCHAR(100),
+    odor_status VARCHAR(100),
+    expiry_or_harvest_date DATE,
+    defects TEXT,
+    rejection_reason TEXT,
+    notes TEXT,
+    digital_confirmation BOOLEAN NOT NULL DEFAULT FALSE,
+    confirmed_at TIMESTAMP,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS quality_assurance_items (
+    id SERIAL PRIMARY KEY,
+    quality_assurance_id INTEGER NOT NULL REFERENCES quality_assurances(id) ON DELETE CASCADE,
+    shipment_item_id INTEGER NOT NULL REFERENCES shipment_items(id) ON DELETE CASCADE,
+    quantity_received INTEGER NOT NULL,
+    quantity_accepted INTEGER NOT NULL,
+    quantity_rejected INTEGER NOT NULL,
+    findings TEXT,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS quality_assurance_images (
+    id SERIAL PRIMARY KEY,
+    quality_assurance_id INTEGER NOT NULL REFERENCES quality_assurances(id) ON DELETE CASCADE,
+    uploaded_by INTEGER NOT NULL REFERENCES users(id),
+    stage VARCHAR(100) NOT NULL,
+    image_url VARCHAR(500) NOT NULL,
+    description TEXT,
+    mime_type VARCHAR(100),
+    file_size INTEGER,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS order_status_events (
+    id SERIAL PRIMARY KEY,
+    order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+    old_status VARCHAR(50),
+    new_status VARCHAR(50) NOT NULL,
+    actor_role VARCHAR(50) NOT NULL,
+    actor_id INTEGER REFERENCES users(id),
+    location VARCHAR(255),
+    note TEXT,
+    image_url VARCHAR(500),
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS cold_hub_handoffs (
+    id SERIAL PRIMARY KEY,
+    shipment_id INTEGER NOT NULL REFERENCES cold_hub_shipments(id) ON DELETE CASCADE,
+    employee_id INTEGER NOT NULL REFERENCES users(id),
+    handoff_method VARCHAR(100) NOT NULL,
+    delivery_provider VARCHAR(255),
+    shipment_or_parcel_reference VARCHAR(100),
+    receipt_image_url VARCHAR(500),
+    handoff_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS cold_hub_notifications (
+    id SERIAL PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    shipment_id INTEGER REFERENCES cold_hub_shipments(id) ON DELETE CASCADE,
+    title VARCHAR(255) NOT NULL,
+    message TEXT NOT NULL,
+    is_read BOOLEAN NOT NULL DEFAULT FALSE,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS cold_hub_disputes (
+    id SERIAL PRIMARY KEY,
+    shipment_id INTEGER NOT NULL REFERENCES cold_hub_shipments(id) ON DELETE CASCADE,
+    raised_by INTEGER NOT NULL REFERENCES users(id),
+    reason TEXT NOT NULL,
+    status VARCHAR(50) NOT NULL DEFAULT 'pending',
+    resolution TEXT,
+    resolved_by INTEGER REFERENCES users(id),
+    resolved_at TIMESTAMP,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
 -- Cart table
 CREATE TABLE IF NOT EXISTS cart (
     id SERIAL PRIMARY KEY,
@@ -221,6 +377,20 @@ DROP TABLE IF EXISTS wishlist;
 ALTER TABLE orders ALTER COLUMN farmer_id DROP NOT NULL;
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_method VARCHAR(50);
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS is_paid BOOLEAN DEFAULT FALSE;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS cold_hub_id INTEGER;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS shipment_id INTEGER;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_status VARCHAR(50) DEFAULT 'Pending';
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS tracking_number VARCHAR(100);
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS quality_status VARCHAR(50);
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS current_location VARCHAR(255);
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS estimated_delivery_at TIMESTAMP;
+
+CREATE INDEX IF NOT EXISTS idx_cold_hub_shipments_order ON cold_hub_shipments(order_id);
+CREATE INDEX IF NOT EXISTS idx_cold_hub_shipments_hub ON cold_hub_shipments(cold_hub_id,status);
+CREATE INDEX IF NOT EXISTS idx_shipment_items_shipment ON shipment_items(shipment_id);
+CREATE INDEX IF NOT EXISTS idx_quality_assurance_shipment ON quality_assurances(shipment_id);
+CREATE INDEX IF NOT EXISTS idx_order_status_events_order ON order_status_events(order_id,created_at);
+CREATE INDEX IF NOT EXISTS idx_cold_hub_notifications_user ON cold_hub_notifications(user_id,is_read);
 `;
 
 // Function to initialize database
