@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { body } from "express-validator";
 import { loginLimiter, registrationLimiter } from "../middleware/security.js";
+import { requireIdempotencyKey } from "../middleware/security.js";
 import { requireAuth, requireAuthApi } from "../middleware/auth.js";
 import { handleValidationErrors } from "../middleware/validation.js";
 import * as account from "../controllers/account.controller.js";
@@ -93,6 +94,7 @@ router.delete("/cart/remove/:cartId", requireAuthApi, account.removeCart);
 router.post(
   "/checkout",
   requireAuth,
+  requireIdempotencyKey,
   [
     body("deliveryAddress")
       .trim()
@@ -103,12 +105,13 @@ router.post(
       .isLength({ min: 7, max: 20 })
       .withMessage("Valid phone number is required"),
     body("paymentMethod")
-      .isIn(["cod", "bkash", "nagad", "card", "bank"])
-      .withMessage("Invalid payment method"),
+      .isIn(["cod"])
+      .withMessage("Cash on delivery is the only available payment method"),
   ],
   handleValidationErrors,
   account.checkout,
 );
+router.post("/orders/:id/cancel", requireAuthApi, account.cancelOrder);
 router.get("/my-orders", requireAuth, account.myOrders);
 
 export default router;

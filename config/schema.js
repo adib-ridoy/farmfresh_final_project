@@ -56,6 +56,7 @@ CREATE TABLE IF NOT EXISTS products (
     image_url VARCHAR(500),
     is_organic BOOLEAN DEFAULT FALSE,
     is_verified BOOLEAN DEFAULT FALSE,
+    is_active BOOLEAN NOT NULL DEFAULT TRUE,
     rating DECIMAL(3, 2) DEFAULT 0,
     total_reviews INTEGER DEFAULT 0,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -77,8 +78,20 @@ CREATE TABLE IF NOT EXISTS orders (
     payment_method VARCHAR(50),
     is_paid BOOLEAN DEFAULT FALSE,
     idempotency_key UUID,
+    checkout_group_id UUID,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS checkout_requests (
+    id SERIAL PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    idempotency_key UUID NOT NULL,
+    checkout_group_id UUID NOT NULL UNIQUE,
+    order_ids INTEGER[] NOT NULL DEFAULT '{}',
+    response JSONB,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(user_id,idempotency_key)
 );
 
 -- Order Items table
@@ -143,6 +156,9 @@ CREATE TABLE IF NOT EXISTS cold_hub_shipments (
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_cold_hub_shipments_order_unique
+    ON cold_hub_shipments(order_id);
 
 CREATE TABLE IF NOT EXISTS shipment_items (
     id SERIAL PRIMARY KEY,
@@ -559,6 +575,8 @@ ALTER TABLE orders ADD COLUMN IF NOT EXISTS tracking_number VARCHAR(100);
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS quality_status VARCHAR(50);
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS current_location VARCHAR(255);
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS estimated_delivery_at TIMESTAMP;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS checkout_group_id UUID;
+ALTER TABLE products ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT TRUE;
 ALTER TABLE order_items ALTER COLUMN product_id DROP NOT NULL;
 ALTER TABLE order_items ADD COLUMN IF NOT EXISTS item_name VARCHAR(255);
 ALTER TABLE order_items ADD COLUMN IF NOT EXISTS unit VARCHAR(50);

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import bcrypt from "bcryptjs";
 import { appConfig } from "../config/app.js";
 import * as account from "../models/account.repository.js";
@@ -74,10 +75,35 @@ export async function viewCart(req, res) {
       item.subtotal = item.price * item.quantity;
       totalPrice += item.subtotal;
     });
+    const sellerCount = new Set(cartItems.map((item) => item.farmer_id)).size;
+    const deliveryTotal = sellerCount * appConfig.deliveryFee;
+    const sellerBreakdown = new Map();
+    for (const item of cartItems) {
+      if (!sellerBreakdown.has(item.farmer_id)) {
+        sellerBreakdown.set(item.farmer_id, {
+          farmerId: item.farmer_id,
+          farmName: item.farm_name,
+          subtotal: 0,
+          deliveryFee: appConfig.deliveryFee,
+        });
+      }
+      sellerBreakdown.get(item.farmer_id).subtotal += Number(item.subtotal);
+    }
+    const checkoutAllowed = cartItems.every(
+      (item) =>
+        item.is_verified &&
+        item.is_active &&
+        Number(item.quantity) <= Number(item.stock_quantity),
+    );
     res.render("cart.ejs", {
       cartItems,
       totalPrice,
+      sellerCount,
       deliveryFee: appConfig.deliveryFee,
+      deliveryTotal,
+      sellerBreakdown: Array.from(sellerBreakdown.values()),
+      checkoutTotal: totalPrice + deliveryTotal,
+      checkoutAllowed,
       cartCount: cartItems.length,
     });
   } catch (err) {
@@ -88,38 +114,21 @@ export async function viewCart(req, res) {
 
 export async function addToCart(req, res) {
   try {
-    const productId = req.body.productId;
-    const qty = parseInt(req.body.quantity) || 1;
-    const userId = req.session.user.id;
-    const productRes = await cart.findProductStock(productId);
-    if (productRes.rowCount === 0) {
+    const result = await cart.addCartItem(
+      req.session.user.id,
+      parseInt(req.body.productId, 10),
+      parseInt(req.body.quantity, 10),
+    );
+    if (result.error) {
       return res
-        .status(404)
-        .json({ success: false, message: "Product not found" });
+        .status(result.status)
+        .json({ success: false, message: result.error });
     }
-    if (productRes.rows[0].stock_quantity < qty) {
-      return res
-        .status(400)
-        .json({ success: false, message: "Insufficient stock" });
-    }
-    const existingRes = await cart.findCartItem(userId, productId);
-    let isNewItem = false;
-    if (existingRes.rowCount > 0) {
-      const newQty = existingRes.rows[0].quantity + qty;
-      if (newQty > productRes.rows[0].stock_quantity) {
-        return res
-          .status(400)
-          .json({
-            success: false,
-            message: "Quantity exceeds available stock",
-          });
-      }
-      await cart.updateCartQuantity(existingRes.rows[0].id, newQty);
-    } else {
-      await cart.insertCartItem(userId, productId, qty);
-      isNewItem = true;
-    }
-    res.json({ success: true, message: "Product added to cart", isNewItem });
+    res.json({
+      success: true,
+      message: "Product added to cart",
+      isNewItem: result.isNewItem,
+    });
   } catch (err) {
     console.error("Add to cart error", err);
     res.status(500).json({ success: false, message: "Failed to add to cart" });
@@ -135,19 +144,12 @@ export async function updateCart(req, res) {
       return res
         .status(400)
         .json({ success: false, message: "Quantity must be greater than 0" });
-    const cartRes = await cart.findCartItemForUser(cartId, userId);
-    if (cartRes.rowCount === 0) {
+    const result = await cart.updateCartItemForUser(userId, cartId, qty);
+    if (result.error) {
       return res
-        .status(404)
-        .json({ success: false, message: "Cart item not found" });
+        .status(result.status)
+        .json({ success: false, message: result.error });
     }
-    const productRes = await cart.findProductStock(cartRes.rows[0].product_id);
-    if (qty > productRes.rows[0].stock_quantity) {
-      return res
-        .status(400)
-        .json({ success: false, message: "Quantity exceeds available stock" });
-    }
-    await cart.updateCartQuantity(cartId, qty);
     res.json({ success: true, message: "Cart updated" });
   } catch (err) {
     console.error("Update cart error", err);
@@ -183,11 +185,30 @@ export async function checkout(req, res) {
       req.body.phoneNumber,
       req.body.paymentMethod,
       appConfig.deliveryFee,
+      req.get("Idempotency-Key") || randomUUID(),
     );
     res.status(result.status).json(result.body);
   } catch (err) {
     console.error("Checkout error:", err);
     res.status(500).json({ success: false, message: "Failed to place order" });
+  }
+}
+
+export async function cancelOrder(req, res) {
+  try {
+    const result = await cart.cancelUnshippedOrder(
+      req.session.user.id,
+      parseInt(req.params.id, 10),
+    );
+    if (result.error) {
+      return res
+        .status(result.status)
+        .json({ success: false, message: result.error });
+    }
+    res.json({ success: true });
+  } catch (error) {
+    console.error("Cancel marketplace order error:", error);
+    res.status(500).json({ success: false, message: "Failed to cancel order" });
   }
 }
 

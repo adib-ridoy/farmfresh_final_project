@@ -40,10 +40,118 @@ export function findFarm(userId) {
 
 export function findFarmProducts(farmerId) {
   return pool.query(
-    `SELECT id, name, category, price, stock_quantity, unit, image_url, is_verified, created_at
+    `SELECT id,name,description,category,price,stock_quantity,unit,image_url,
+            is_verified,is_active,created_at
      FROM products WHERE farmer_id = $1 ORDER BY created_at DESC`,
     [farmerId],
   );
+}
+
+export function findSellerProduct(productId, farmerId) {
+  return pool.query(
+    `SELECT id,name,description,category,price,stock_quantity,unit,image_url,
+            is_verified,is_active
+     FROM products WHERE id=$1 AND farmer_id=$2`,
+    [productId, farmerId],
+  );
+}
+
+export function updateSellerProduct(productId, farmerId, values) {
+  return pool.query(
+    `UPDATE products SET name=$1,description=$2,category=$3,price=$4,
+       stock_quantity=$5,unit=$6,image_url=COALESCE($7,image_url),
+       is_verified=FALSE,updated_at=NOW()
+     WHERE id=$8 AND farmer_id=$9 AND is_active=TRUE
+     RETURNING id`,
+    [
+      values.name,
+      values.description || null,
+      values.category || null,
+      values.price,
+      values.stockQuantity,
+      values.unit || null,
+      values.imagePath || null,
+      productId,
+      farmerId,
+    ],
+  );
+}
+
+export function deactivateSellerProduct(productId, farmerId) {
+  return pool.query(
+    `UPDATE products SET is_active=FALSE,updated_at=NOW()
+     WHERE id=$1 AND farmer_id=$2 AND is_active=TRUE RETURNING id`,
+    [productId, farmerId],
+  );
+}
+
+export function reactivateSellerProduct(productId, farmerId) {
+  return pool.query(
+    `UPDATE products SET is_active=TRUE,is_verified=FALSE,updated_at=NOW()
+     WHERE id=$1 AND farmer_id=$2 AND is_active=FALSE RETURNING id`,
+    [productId, farmerId],
+  );
+}
+
+export function findPendingProducts() {
+  return pool.query(
+    `SELECT p.id,p.name,p.description,p.category,p.price,p.stock_quantity,p.unit,
+            p.image_url,p.created_at,f.farm_name,u.name AS seller_name,u.email AS seller_email
+     FROM products p JOIN farmers f ON f.id=p.farmer_id
+     JOIN users u ON u.id=f.user_id
+     WHERE p.is_verified=FALSE AND p.is_active=TRUE
+     ORDER BY p.created_at ASC`,
+  );
+}
+
+export async function reviewProduct(productId, adminId, decision, reason = "") {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const approved = decision === "approve";
+    const result = await client.query(
+      `UPDATE products SET is_verified=$1,is_active=$2,updated_at=NOW()
+       WHERE id=$3 AND is_verified=FALSE AND is_active=TRUE
+       RETURNING id,farmer_id,name`,
+      [approved, approved, productId],
+    );
+    if (!result.rowCount) {
+      await client.query("ROLLBACK");
+      return { error: "Pending product not found", status: 404 };
+    }
+    await client.query(
+      `INSERT INTO admin_audit_logs(admin_id,entity_type,entity_id,action,details)
+       VALUES($1,'product',$2,$3,$4::jsonb)`,
+      [
+        adminId,
+        productId,
+        approved ? "approved" : "rejected",
+        JSON.stringify({ reason }),
+      ],
+    );
+    const seller = await client.query(
+      "SELECT user_id FROM farmers WHERE id=$1",
+      [result.rows[0].farmer_id],
+    );
+    await client.query(
+      `INSERT INTO auction_notifications(user_id,title,message)
+       VALUES($1,$2,$3)`,
+      [
+        seller.rows[0].user_id,
+        approved ? "Product approved" : "Product rejected",
+        approved
+          ? `${result.rows[0].name} is now published.`
+          : `${result.rows[0].name} was rejected. ${reason}`,
+      ],
+    );
+    await client.query("COMMIT");
+    return { success: true };
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
 }
 
 export function findFarmForEdit(userId) {

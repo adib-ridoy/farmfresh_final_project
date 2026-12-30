@@ -1,0 +1,23 @@
+<%- include("partials/header.ejs") %>
+<section class="page-header"><div class="container"><h1 class="page-title">Product Review</h1><p class="page-subtitle">Approve products before they appear in the public marketplace</p></div></section>
+<section class="cart-page"><div class="container">
+  <% if (!products.length) { %><div class="auction-empty-state"><h2>No products pending review</h2></div><% } else { %>
+    <div class="bid-history-table"><table style="width:100%;border-collapse:collapse"><thead><tr><th>Product</th><th>Seller</th><th>Price</th><th>Stock</th><th>Submitted</th><th>Review</th></tr></thead><tbody>
+      <% products.forEach(product => { %><tr><td><strong><%= product.name %></strong><br><small><%= product.category || 'Uncategorized' %> · <%= product.description || '' %></small></td><td><%= product.seller_name %><br><small><%= product.seller_email %></small></td><td>৳<%= Number(product.price).toFixed(2) %>/<%= product.unit || '' %></td><td><%= product.stock_quantity %></td><td><%= new Date(product.created_at).toLocaleString() %></td><td><button class="btn btn-primary" type="button" onclick="reviewProduct(<%= product.id %>,'approve')">Approve</button><button class="btn btn-outline" type="button" onclick="reviewProduct(<%= product.id %>,'reject')">Reject</button></td></tr><% }) %>
+    </tbody></table></div>
+  <% } %>
+</div></section>
+<script>
+async function reviewProduct(id, decision) {
+  const reason = decision === 'reject' ? prompt('Reason for rejection:') : '';
+  if (reason === null) return;
+  const response = await fetch(`/admin/products/${id}/review`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ decision, reason }),
+  });
+  const result = await response.json();
+  if (!response.ok) return alert(result.message || 'Review failed');
+  location.reload();
+}
+</script>
+<%- include("partials/footer.ejs") %>
