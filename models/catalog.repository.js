@@ -7,6 +7,7 @@ export async function findLatestProducts(limit) {
             f.farm_name, f.id AS farmer_id
      FROM products p
      LEFT JOIN farmers f ON p.farmer_id = f.id
+    WHERE p.is_verified=TRUE AND p.is_active=TRUE AND p.stock_quantity>0
      ORDER BY p.created_at DESC
      LIMIT $1`,
     [limit],
@@ -28,13 +29,14 @@ export function findFarmers(pageSize, offset) {
                 SELECT id, name, category, price, market_price, stock_quantity,
                        unit, image_url, is_verified
                 FROM products
-                WHERE farmer_id = f.id
+                  WHERE farmer_id = f.id AND is_verified=TRUE AND is_active=TRUE AND stock_quantity>0
                 ORDER BY created_at DESC
                 LIMIT 6
               ) AS recent_product
             ), '[]'::json) AS products
      FROM farmers f
      LEFT JOIN products p ON f.id = p.farmer_id
+       AND p.is_verified=TRUE AND p.is_active=TRUE AND p.stock_quantity>0
      GROUP BY f.id
      ORDER BY f.is_verified DESC, f.rating DESC
      LIMIT $1 OFFSET $2`,
@@ -70,7 +72,7 @@ export function findFarmerProducts(id) {
     `SELECT id, name, description, category, price, market_price, stock_quantity,
             unit, image_url, is_verified, created_at
      FROM products
-     WHERE farmer_id = $1
+    WHERE farmer_id = $1 AND is_verified=TRUE AND is_active=TRUE AND stock_quantity>0
      ORDER BY created_at DESC`,
     [id],
   );
@@ -81,10 +83,11 @@ export function countSearchResults(searchTerm) {
     `SELECT
        (SELECT COUNT(*) FROM products p
         LEFT JOIN farmers f ON p.farmer_id = f.id
-        WHERE LOWER(p.name) LIKE LOWER($1)
+          WHERE p.is_verified=TRUE AND p.is_active=TRUE AND p.stock_quantity>0
+           AND (LOWER(p.name) LIKE LOWER($1)
            OR LOWER(p.category) LIKE LOWER($1)
            OR LOWER(f.farm_name) LIKE LOWER($1)
-           OR LOWER(p.description) LIKE LOWER($1))
+            OR LOWER(p.description) LIKE LOWER($1)))
      +
        (SELECT COUNT(*) FROM farmers f
         WHERE LOWER(f.farm_name) LIKE LOWER($1)
@@ -102,10 +105,11 @@ export function searchProducts(searchTerm, pageSize, offset) {
             f.farm_name, f.district, f.id AS farmer_id
      FROM products p
      LEFT JOIN farmers f ON p.farmer_id = f.id
-     WHERE LOWER(p.name) LIKE LOWER($1)
+      WHERE p.is_verified=TRUE AND p.is_active=TRUE AND p.stock_quantity>0
+       AND (LOWER(p.name) LIKE LOWER($1)
         OR LOWER(p.category) LIKE LOWER($1)
         OR LOWER(f.farm_name) LIKE LOWER($1)
-        OR LOWER(p.description) LIKE LOWER($1)
+        OR LOWER(p.description) LIKE LOWER($1))
      ORDER BY p.created_at DESC
      LIMIT $2 OFFSET $3`,
     [searchTerm, pageSize, offset],
@@ -130,7 +134,9 @@ export function searchFarmers(searchTerm, pageSize, offset) {
 }
 
 export function countProducts() {
-  return pool.query("SELECT COUNT(*) FROM products");
+  return pool.query(
+    "SELECT COUNT(*) FROM products WHERE is_verified=TRUE AND is_active=TRUE AND stock_quantity>0",
+  );
 }
 
 export function findProducts(pageSize, offset) {
@@ -141,6 +147,7 @@ export function findProducts(pageSize, offset) {
             f.farm_name, f.district, f.id AS farmer_id
      FROM products p
      LEFT JOIN farmers f ON p.farmer_id = f.id
+    WHERE p.is_verified=TRUE AND p.is_active=TRUE AND p.stock_quantity>0
      ORDER BY p.created_at DESC
      LIMIT $1 OFFSET $2`,
     [pageSize, offset],
@@ -156,7 +163,7 @@ export function findProductById(id) {
             f.rating as farmer_rating, f.total_reviews as farmer_total_reviews
      FROM products p
      LEFT JOIN farmers f ON p.farmer_id = f.id
-     WHERE p.id = $1`,
+    WHERE p.id = $1 AND p.is_verified=TRUE AND p.is_active=TRUE AND p.stock_quantity>0`,
     [id],
   );
 }

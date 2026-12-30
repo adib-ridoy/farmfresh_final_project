@@ -117,6 +117,7 @@
                                     <p class="item-farmer">by <a href="/farmer/<%= item.farmer_id %>" style="text-decoration:none; color:inherit;"><%= item.farm_name %></a></p>
                                     <p class="item-price">৳<%= item.price %>/<%= item.unit || 'kg' %></p>
                                     <p style="font-size: 0.85rem; color: #666; margin-top: 5px;">Stock: <%= item.stock_quantity %> available</p>
+                                    <% if (!item.is_verified || !item.is_active) { %><p class="cart-item-unavailable">Unavailable: product is pending approval or deactivated.</p><% } %>
                                 </div>
                                 <div class="cart-item-actions">
                                     <div class="quantity-control">
@@ -145,9 +146,15 @@
                             <span>৳<%= totalPrice %></span>
                         </div>
                         <div class="summary-row">
-                            <span>Delivery Fee</span>
-                            <span>৳<%= deliveryFee %></span>
+                            <span>Delivery (<%= sellerCount %> seller orders × ৳<%= deliveryFee %>)</span>
+                            <span>৳<%= deliveryTotal %></span>
                         </div>
+                        <% sellerBreakdown.forEach(seller => { %>
+                            <div class="summary-row seller-order-breakdown">
+                                <span><%= seller.farmName %>: ৳<%= seller.subtotal.toFixed(2) %> + ৳<%= seller.deliveryFee.toFixed(2) %> delivery</span>
+                                <span>৳<%= (seller.subtotal + seller.deliveryFee).toFixed(2) %></span>
+                            </div>
+                        <% }) %>
                         <div class="summary-row">
                             <span>Quality Assurance</span>
                             <span class="free-badge">FREE</span>
@@ -155,13 +162,15 @@
                         <div class="summary-divider"></div>
                         <div class="summary-row total">
                             <span>Total</span>
-                            <span>৳<%= totalPrice + deliveryFee %></span>
+                            <span>৳<%= checkoutTotal %></span>
                         </div>
 
-                        <% if (cartItems.length > 0) { %>
+                        <% if (cartItems.length > 0 && checkoutAllowed) { %>
                             <button class="btn btn-primary btn-block btn-checkout" onclick="openCheckoutModal()">
                                 <i class="fas fa-lock"></i> Proceed to Checkout
                             </button>
+                        <% } else if (cartItems.length > 0) { %>
+                            <p role="status">Remove unavailable items before checkout.</p>
                         <% } %>
 
                         <div class="secure-checkout">
@@ -221,41 +230,7 @@
                         </label>
                     </div>
 
-                    <div style="margin-bottom:12px;">
-                        <input type="radio" id="bkash" name="paymentMethod" value="bkash" required>
-                        <label for="bkash" style="margin-left:8px; cursor:pointer;">
-                            <i class="fas fa-mobile-alt" style="color:#E2136E;"></i>
-                            <strong> bKash</strong>
-                            <p style="margin:4px 0 0 24px; color:#666; font-size:0.9rem;">Mobile payment</p>
-                        </label>
-                    </div>
-
-                    <div style="margin-bottom:12px;">
-                        <input type="radio" id="nagad" name="paymentMethod" value="nagad" required>
-                        <label for="nagad" style="margin-left:8px; cursor:pointer;">
-                            <i class="fas fa-mobile-alt" style="color:#EC1C24;"></i>
-                            <strong> Nagad</strong>
-                            <p style="margin:4px 0 0 24px; color:#666; font-size:0.9rem;">Mobile payment</p>
-                        </label>
-                    </div>
-
-                    <div style="margin-bottom:12px;">
-                        <input type="radio" id="card" name="paymentMethod" value="card" required>
-                        <label for="card" style="margin-left:8px; cursor:pointer;">
-                            <i class="fas fa-credit-card" style="color:#0066cc;"></i>
-                            <strong> Credit/Debit Card</strong>
-                            <p style="margin:4px 0 0 24px; color:#666; font-size:0.9rem;">Visa, Mastercard, Amex</p>
-                        </label>
-                    </div>
-
-                    <div>
-                        <input type="radio" id="bank" name="paymentMethod" value="bank" required>
-                        <label for="bank" style="margin-left:8px; cursor:pointer;">
-                            <i class="fas fa-university" style="color:#666;"></i>
-                            <strong> Bank Transfer</strong>
-                            <p style="margin:4px 0 0 24px; color:#666; font-size:0.9rem;">Direct bank transfer</p>
-                        </label>
-                    </div>
+                    <p>Online payments will be available after payment verification is connected.</p>
                 </div>
 
                 <!-- Order Summary in Modal -->
@@ -265,12 +240,12 @@
                         <span>৳<%= totalPrice %></span>
                     </div>
                     <div style="display:flex; justify-content:space-between; margin-bottom:8px;">
-                        <span>Delivery Fee</span>
-                        <span>৳<%= deliveryFee %></span>
+                        <span>Delivery (<%= sellerCount %> seller orders)</span>
+                        <span>৳<%= deliveryTotal %></span>
                     </div>
                     <div style="border-top:1px solid #ddd; padding-top:8px; display:flex; justify-content:space-between; font-weight:600; font-size:1.1rem; color:#2ecc71;">
                         <span>Total</span>
-                        <span>৳<%= totalPrice + deliveryFee %></span>
+                        <span>৳<%= checkoutTotal %></span>
                     </div>
                 </div>
 
@@ -286,6 +261,7 @@
     </div>
 
 <script>
+    let checkoutIdempotencyKey = crypto.randomUUID();
     let maxStockToastTimer = null;
 
     function showStockModal(message) {
@@ -378,7 +354,8 @@
             const response = await fetch('/checkout', {
                 method: 'POST',
                 headers: {
-                    'Content-Type': 'application/json'
+                    'Content-Type': 'application/json',
+                    'Idempotency-Key': checkoutIdempotencyKey
                 },
                 body: JSON.stringify({
                     deliveryAddress,

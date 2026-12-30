@@ -1,6 +1,7 @@
 import { appConfig } from "../config/app.js";
 import * as catalog from "../models/catalog.repository.js";
 import * as auctions from "../models/auction.repository.js";
+import * as sellerProducts from "../models/seller.repository.js";
 import { prepareAuctionForDisplay } from "../utils/auction-display.js";
 
 export async function home(req, res) {
@@ -171,6 +172,38 @@ export async function productDetail(req, res) {
   } catch (err) {
     console.error("Product detail fetch error:", err);
     res.status(500).send("Failed to load product details");
+  }
+}
+
+export async function adminPendingProducts(req, res) {
+  try {
+    const result = await sellerProducts.findPendingProducts();
+    res.render("admin-products.ejs", { products: result.rows });
+  } catch (error) {
+    console.error("Admin product review load error:", error);
+    res.status(500).send("Failed to load products for review");
+  }
+}
+
+export async function adminReviewProduct(req, res) {
+  try {
+    const result = await sellerProducts.reviewProduct(
+      parseInt(req.params.id, 10),
+      req.session.user.id,
+      req.body.decision,
+      (req.body.reason || "").trim(),
+    );
+    if (result.error) {
+      return res
+        .status(result.status)
+        .json({ success: false, message: result.error });
+    }
+    res.json({ success: true });
+  } catch (error) {
+    console.error("Admin product review error:", error);
+    res
+      .status(500)
+      .json({ success: false, message: "Failed to review product" });
   }
 }
 

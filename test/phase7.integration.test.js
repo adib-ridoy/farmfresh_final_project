@@ -6,6 +6,7 @@ import pg from "pg";
 import { app, httpServer, io as socketServer } from "../index.js";
 import pool from "../config/database.js";
 import { resetTestDatabase, closeTestDatabase } from "./setup.js";
+import { createShipment } from "../models/cold-hub-workflow.repository.js";
 import { placeBid, runAuctionLifecycle } from "../models/auction.repository.js";
 import { createAuctionChatToken } from "../utils/auction-chat-token.js";
 
@@ -227,6 +228,131 @@ describe("cart and checkout", () => {
     expect(excessive.status).toBe(400);
   });
 
+  it("requires product approval and supports seller edit/deactivation", async () => {
+    const created = await request(app)
+      .post("/add-product")
+      .set("Cookie", sellerCookie)
+      .type("form")
+      .send({
+        name: "Phase12 Review Product",
+        description: "Needs marketplace approval",
+        category: "vegetables",
+        unit: "kg",
+        price: "55",
+        stock_quantity: "8",
+      });
+    expect(created.status).toBe(302);
+    const product = await pool.query(
+      "SELECT id,is_verified,is_active FROM products WHERE name='Phase12 Review Product'",
+    );
+    const productId = product.rows[0].id;
+    expect(product.rows[0]).toMatchObject({
+      is_verified: false,
+      is_active: true,
+    });
+    const unavailableCartAdd = await request(app)
+      .post("/cart/add")
+      .set("Cookie", buyerCookie)
+      .send({ productId, quantity: 1 });
+    expect(unavailableCartAdd.status).toBe(404);
+
+    const publicBefore = await request(app).get("/products");
+    expect(publicBefore.text).not.toContain("Phase12 Review Product");
+    const reviewQueue = await request(app)
+      .get("/admin/products/pending")
+      .set("Cookie", adminCookie);
+    expect(reviewQueue.status).toBe(200);
+    expect(reviewQueue.text).toContain("Phase12 Review Product");
+
+    const approved = await request(app)
+      .post(`/admin/products/${productId}/review`)
+      .set("Cookie", adminCookie)
+      .send({ decision: "approve" });
+    expect(approved.status).toBe(200);
+    const publicAfterApproval = await request(app).get("/products");
+    expect(publicAfterApproval.text).toContain("Phase12 Review Product");
+
+    const edited = await request(app)
+      .post(`/seller/products/${productId}/edit`)
+      .set("Cookie", sellerCookie)
+      .type("form")
+      .send({
+        name: "Phase12 Edited Product",
+        description: "Changed, needs reapproval",
+        category: "vegetables",
+        unit: "kg",
+        price: "60",
+        stock_quantity: "7",
+      });
+    expect(edited.status).toBe(302);
+    const otherSeller = await pool.query(
+      `INSERT INTO users(name,email,password,role,is_verified)
+       VALUES('Phase7 Other Product Seller','phase7-other-product-seller@example.test','hash','seller',true)
+       RETURNING id`,
+    );
+    const otherFarmer = await pool.query(
+      `INSERT INTO farmers(user_id,farm_name,district,address,is_verified)
+       VALUES($1,'Phase7 Other Product Farm','Sylhet','Other Farm Address',true) RETURNING id`,
+      [otherSeller.rows[0].id],
+    );
+    const otherProduct = await pool.query(
+      `INSERT INTO products(farmer_id,name,price,stock_quantity,unit,is_verified,is_active)
+       VALUES($1,'Phase7 Other Seller Product',20,5,'kg',true,true) RETURNING id`,
+      [otherFarmer.rows[0].id],
+    );
+    const foreignEdit = await request(app)
+      .post(`/seller/products/${otherProduct.rows[0].id}/edit`)
+      .set("Cookie", sellerCookie)
+      .type("form")
+      .send({ name: "Attempted takeover", price: "20", stock_quantity: "5" });
+    expect(foreignEdit.status).toBe(404);
+    const foreignDeactivate = await request(app)
+      .post(`/seller/products/${otherProduct.rows[0].id}/deactivate`)
+      .set("Cookie", sellerCookie);
+    expect(foreignDeactivate.status).toBe(404);
+    const editedState = await pool.query(
+      "SELECT price,stock_quantity,is_verified FROM products WHERE id=$1",
+      [productId],
+    );
+    expect(editedState.rows[0]).toMatchObject({
+      price: "60.00",
+      stock_quantity: 7,
+      is_verified: false,
+    });
+    const hiddenAfterEdit = await request(app).get("/products");
+    expect(hiddenAfterEdit.text).not.toContain("Phase12 Edited Product");
+
+    const reapproved = await request(app)
+      .post(`/admin/products/${productId}/review`)
+      .set("Cookie", adminCookie)
+      .send({ decision: "approve" });
+    expect(reapproved.status).toBe(200);
+    const deactivated = await request(app)
+      .post(`/seller/products/${productId}/deactivate`)
+      .set("Cookie", sellerCookie);
+    expect(deactivated.status).toBe(302);
+    const hiddenAfterDeactivate = await request(app).get("/products");
+    expect(hiddenAfterDeactivate.text).not.toContain("Phase12 Edited Product");
+    const deactivatedCartAdd = await request(app)
+      .post("/cart/add")
+      .set("Cookie", buyerCookie)
+      .send({ productId, quantity: 1 });
+    expect(deactivatedCartAdd.status).toBe(404);
+
+    const reactivated = await request(app)
+      .post(`/seller/products/${productId}/reactivate`)
+      .set("Cookie", sellerCookie);
+    expect(reactivated.status).toBe(302);
+    const reactivatedState = await pool.query(
+      "SELECT is_active,is_verified FROM products WHERE id=$1",
+      [productId],
+    );
+    expect(reactivatedState.rows[0]).toMatchObject({
+      is_active: true,
+      is_verified: false,
+    });
+  });
+
   it("adds and updates cart quantity", async () => {
     await request(app)
       .post("/cart/add")
@@ -249,6 +375,48 @@ describe("cart and checkout", () => {
     expect(update.body.success).toBe(true);
   });
 
+  it("serializes simultaneous cart additions against stock", async () => {
+    const additions = await Promise.all([
+      request(app)
+        .post("/cart/add")
+        .set("Cookie", buyerCookie)
+        .send({ productId, quantity: 6 }),
+      request(app)
+        .post("/cart/add")
+        .set("Cookie", buyerCookie)
+        .send({ productId, quantity: 6 }),
+    ]);
+    expect(additions.map((response) => response.status).sort()).toEqual([
+      200, 400,
+    ]);
+    const cartItem = await pool.query(
+      "SELECT quantity FROM cart WHERE user_id=$1 AND product_id=$2",
+      [buyerId, productId],
+    );
+    expect(cartItem.rows[0].quantity).toBe(6);
+  });
+
+  it("serializes concurrent cart additions against available stock", async () => {
+    const responses = await Promise.all([
+      request(app)
+        .post("/cart/add")
+        .set("Cookie", buyerCookie)
+        .send({ productId, quantity: 6 }),
+      request(app)
+        .post("/cart/add")
+        .set("Cookie", buyerCookie)
+        .send({ productId, quantity: 6 }),
+    ]);
+    expect(responses.map((response) => response.status).sort()).toEqual([
+      200, 400,
+    ]);
+    const item = await pool.query(
+      "SELECT quantity FROM cart WHERE user_id=$1 AND product_id=$2",
+      [buyerId, productId],
+    );
+    expect(item.rows[0].quantity).toBe(6);
+  });
+
   it("checks out successfully and clears the cart", async () => {
     await pool.query(
       "INSERT INTO cart(user_id,product_id,quantity) VALUES($1,$2,2)",
@@ -260,9 +428,11 @@ describe("cart and checkout", () => {
         productId,
       ])
     ).rows[0].stock_quantity;
+    const checkoutKey = "c1100000-0000-4000-8000-000000000001";
     const response = await request(app)
       .post("/checkout")
       .set("Cookie", buyerCookie)
+      .set("Idempotency-Key", checkoutKey)
       .send({
         deliveryAddress: "Phase7 Test Address",
         phoneNumber: "01700000701",
@@ -271,6 +441,7 @@ describe("cart and checkout", () => {
 
     expect(response.status).toBe(200);
     expect(response.body.success).toBe(true);
+    expect(response.body.sellerOrderCount).toBe(1);
 
     const stockAfter = (
       await pool.query("SELECT stock_quantity FROM products WHERE id=$1", [
@@ -283,10 +454,86 @@ describe("cart and checkout", () => {
     expect(stockAfter).toBe(stockBefore - 2);
     expect(cart.rowCount).toBe(0);
 
+    const replay = await request(app)
+      .post("/checkout")
+      .set("Cookie", buyerCookie)
+      .set("Idempotency-Key", checkoutKey)
+      .send({
+        deliveryAddress: "Phase7 Test Address",
+        phoneNumber: "01700000701",
+        paymentMethod: "cod",
+      });
+    expect(replay.status).toBe(200);
+    expect(replay.body.idempotentReplay).toBe(true);
+    const groupOrders = await pool.query(
+      "SELECT id FROM orders WHERE checkout_group_id=$1",
+      [response.body.checkoutGroupId],
+    );
+    expect(groupOrders.rowCount).toBe(1);
+
     const orders = await request(app)
       .get("/my-orders")
       .set("Cookie", buyerCookie);
     expect(orders.status).toBe(200);
+  });
+
+  it("deduplicates simultaneous checkout retries with one idempotency key", async () => {
+    await pool.query(
+      "INSERT INTO cart(user_id,product_id,quantity) VALUES($1,$2,1)",
+      [buyerId, productId],
+    );
+    const key = "c1400000-0000-4000-8000-000000000004";
+    const submit = () =>
+      request(app)
+        .post("/checkout")
+        .set("Cookie", buyerCookie)
+        .set("Idempotency-Key", key)
+        .send({
+          deliveryAddress: "Phase12 Concurrent Checkout",
+          phoneNumber: "01700000701",
+          paymentMethod: "cod",
+        });
+    const [first, second] = await Promise.all([submit(), submit()]);
+    expect(first.status).toBe(200);
+    expect(second.status).toBe(200);
+    expect(first.body.checkoutGroupId).toBe(second.body.checkoutGroupId);
+    expect([
+      first.body.idempotentReplay,
+      second.body.idempotentReplay,
+    ]).toContain(true);
+    const group = await pool.query(
+      "SELECT id FROM orders WHERE checkout_group_id=$1",
+      [first.body.checkoutGroupId],
+    );
+    expect(group.rowCount).toBe(1);
+  });
+
+  it("creates one checkout group for simultaneous requests with the same key", async () => {
+    await pool.query(
+      "INSERT INTO cart(user_id,product_id,quantity) VALUES($1,$2,1)",
+      [buyerId, productId],
+    );
+    const key = "c1600000-0000-4000-8000-000000000006";
+    const submit = () =>
+      request(app)
+        .post("/checkout")
+        .set("Cookie", buyerCookie)
+        .set("Idempotency-Key", key)
+        .send({
+          deliveryAddress: "Phase12 Parallel Address",
+          phoneNumber: "01700000701",
+          paymentMethod: "cod",
+        });
+    const results = await Promise.all([submit(), submit()]);
+    expect(results.map((result) => result.status)).toEqual([200, 200]);
+    expect(results[0].body.checkoutGroupId).toBe(
+      results[1].body.checkoutGroupId,
+    );
+    const orders = await pool.query(
+      "SELECT id FROM orders WHERE checkout_group_id=$1",
+      [results[0].body.checkoutGroupId],
+    );
+    expect(orders.rowCount).toBe(1);
   });
 
   it("rejects checkout with an empty cart", async () => {
@@ -300,6 +547,200 @@ describe("cart and checkout", () => {
         paymentMethod: "cod",
       });
     expect(response.status).toBe(400);
+  });
+
+  it("splits mixed-seller carts and scopes shipments to each seller", async () => {
+    const secondSellerUser = await pool.query(
+      `INSERT INTO users(name,email,password,phone,role,is_verified)
+      VALUES('Phase7 Seller Two','phase7-seller-two@example.test','hash','01700000709','seller',true)
+       RETURNING id`,
+    );
+    const secondFarmer = await pool.query(
+      `INSERT INTO farmers(user_id,farm_name,district,address,is_verified)
+      VALUES($1,'Phase7 Second Farm','Barisal','Second Farm Road',true) RETURNING id`,
+      [secondSellerUser.rows[0].id],
+    );
+    const secondProduct = await pool.query(
+      `INSERT INTO products(farmer_id,name,category,price,stock_quantity,unit,is_verified,is_active)
+      VALUES($1,'Phase7 Guava','fruits',25,5,'kg',true,true) RETURNING id`,
+      [secondFarmer.rows[0].id],
+    );
+    await pool.query(
+      `INSERT INTO cart(user_id,product_id,quantity) VALUES($1,$2,1),($1,$3,2)`,
+      [buyerId, productId, secondProduct.rows[0].id],
+    );
+    const hub = await pool.query(
+      `INSERT INTO cold_hubs(hub_name,owner_name,address,is_active,is_verified)
+      VALUES('Phase7 Test Hub','Hub Owner','Hub Address',true,true) RETURNING id`,
+    );
+    const response = await request(app)
+      .post("/checkout")
+      .set("Cookie", buyerCookie)
+      .set("Idempotency-Key", "c1200000-0000-4000-8000-000000000002")
+      .send({
+        deliveryAddress: "Phase7 Shared Address",
+        phoneNumber: "01700000701",
+        paymentMethod: "cod",
+      });
+    expect(response.status).toBe(200);
+    expect(response.body.sellerOrderCount).toBe(2);
+    expect(
+      response.body.orders.reduce(
+        (total, order) => total + order.deliveryFee,
+        0,
+      ),
+    ).toBe(100);
+    const orders = await pool.query(
+      `SELECT id,farmer_id,checkout_group_id FROM orders
+       WHERE checkout_group_id=$1 ORDER BY farmer_id`,
+      [response.body.checkoutGroupId],
+    );
+    expect(orders.rows).toHaveLength(2);
+    expect(new Set(orders.rows.map((order) => order.farmer_id)).size).toBe(2);
+    expect(orders.rows[0].checkout_group_id).toBe(
+      orders.rows[1].checkout_group_id,
+    );
+
+    const otherSellerOrder = orders.rows.find(
+      (order) => order.farmer_id === secondFarmer.rows[0].id,
+    );
+    const deniedShipment = await createShipment(otherSellerOrder.id, sellerId, {
+      coldHubId: hub.rows[0].id,
+      packageCount: 1,
+    });
+    expect(deniedShipment.status).toBe(403);
+    const sellerTwoShipment = await createShipment(
+      otherSellerOrder.id,
+      secondSellerUser.rows[0].id,
+      { coldHubId: hub.rows[0].id, packageCount: 1 },
+    );
+    expect(sellerTwoShipment.success).toBe(true);
+  });
+
+  it("rejects prepaid checkout until a payment gateway is configured", async () => {
+    await pool.query(
+      "INSERT INTO cart(user_id,product_id,quantity) VALUES($1,$2,1)",
+      [buyerId, productId],
+    );
+    const response = await request(app)
+      .post("/checkout")
+      .set("Cookie", buyerCookie)
+      .send({
+        deliveryAddress: "Phase12 Prepaid Address",
+        phoneNumber: "01700000701",
+        paymentMethod: "bkash",
+      });
+    expect(response.status).toBe(400);
+    const cart = await pool.query("SELECT id FROM cart WHERE user_id=$1", [
+      buyerId,
+    ]);
+    expect(cart.rowCount).toBe(1);
+  });
+
+  it("cancels a buyer's unshipped COD order and restores stock once", async () => {
+    const before = await pool.query(
+      "SELECT stock_quantity FROM products WHERE id=$1",
+      [productId],
+    );
+    await pool.query(
+      "INSERT INTO cart(user_id,product_id,quantity) VALUES($1,$2,2)",
+      [buyerId, productId],
+    );
+    const checkout = await request(app)
+      .post("/checkout")
+      .set("Cookie", buyerCookie)
+      .set("Idempotency-Key", "c1500000-0000-4000-8000-000000000005")
+      .send({
+        deliveryAddress: "Phase12 Cancel Address",
+        phoneNumber: "01700000701",
+        paymentMethod: "cod",
+      });
+    expect(checkout.status).toBe(200);
+    const orderId = checkout.body.orderIds[0];
+    const cancelled = await request(app)
+      .post(`/orders/${orderId}/cancel`)
+      .set("Cookie", buyerCookie);
+    expect(cancelled.status).toBe(200);
+    const stockAfter = await pool.query(
+      "SELECT stock_quantity FROM products WHERE id=$1",
+      [productId],
+    );
+    expect(stockAfter.rows[0].stock_quantity).toBe(
+      before.rows[0].stock_quantity,
+    );
+
+    const duplicate = await request(app)
+      .post(`/orders/${orderId}/cancel`)
+      .set("Cookie", buyerCookie);
+    expect(duplicate.status).toBe(409);
+    const unchanged = await pool.query(
+      "SELECT stock_quantity FROM products WHERE id=$1",
+      [productId],
+    );
+    expect(unchanged.rows[0].stock_quantity).toBe(
+      before.rows[0].stock_quantity,
+    );
+  });
+
+  it("cancels pending COD orders once and restores stock", async () => {
+    const stockBefore = await pool.query(
+      "SELECT stock_quantity FROM products WHERE id=$1",
+      [productId],
+    );
+    await pool.query(
+      "INSERT INTO cart(user_id,product_id,quantity) VALUES($1,$2,2)",
+      [buyerId, productId],
+    );
+    const checkout = await request(app)
+      .post("/checkout")
+      .set("Cookie", buyerCookie)
+      .set("Idempotency-Key", "c1300000-0000-4000-8000-000000000003")
+      .send({
+        deliveryAddress: "Phase12 Cancellation Address",
+        phoneNumber: "01700000701",
+        paymentMethod: "cod",
+      });
+    const orderId = checkout.body.orderId;
+    const reservedStock = await pool.query(
+      "SELECT stock_quantity FROM products WHERE id=$1",
+      [productId],
+    );
+    expect(reservedStock.rows[0].stock_quantity).toBe(
+      stockBefore.rows[0].stock_quantity - 2,
+    );
+
+    const cancelled = await request(app)
+      .post(`/orders/${orderId}/cancel`)
+      .set("Cookie", buyerCookie);
+    expect(cancelled.status).toBe(200);
+    const restoredStock = await pool.query(
+      "SELECT stock_quantity FROM products WHERE id=$1",
+      [productId],
+    );
+    expect(restoredStock.rows[0].stock_quantity).toBe(
+      stockBefore.rows[0].stock_quantity,
+    );
+    const duplicate = await request(app)
+      .post(`/orders/${orderId}/cancel`)
+      .set("Cookie", buyerCookie);
+    expect(duplicate.status).toBe(409);
+    const unchangedStock = await pool.query(
+      "SELECT stock_quantity FROM products WHERE id=$1",
+      [productId],
+    );
+    expect(unchangedStock.rows[0].stock_quantity).toBe(
+      stockBefore.rows[0].stock_quantity,
+    );
+
+    const shippedOrder = await pool.query(
+      "UPDATE orders SET status='Shipped by Farmer' WHERE id=$1 RETURNING id",
+      [orderId],
+    );
+    expect(shippedOrder.rowCount).toBe(1);
+    const shippedCancel = await request(app)
+      .post(`/orders/${orderId}/cancel`)
+      .set("Cookie", buyerCookie);
+    expect(shippedCancel.status).toBe(409);
   });
 });
 

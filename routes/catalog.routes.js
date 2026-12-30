@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { body } from "express-validator";
-import { requireAuthApi } from "../middleware/auth.js";
+import { requireAdmin, requireAuthApi } from "../middleware/auth.js";
 import { handleValidationErrors } from "../middleware/validation.js";
 import * as catalog from "../controllers/catalog.controller.js";
 
@@ -14,6 +14,21 @@ router.get("/farmer/:id", catalog.farmerProducts);
 router.get("/farmer/:id/contact", catalog.farmerContact);
 router.get("/search", catalog.search);
 router.get("/products", catalog.listProducts);
+router.get(
+  "/admin/products/pending",
+  requireAdmin,
+  catalog.adminPendingProducts,
+);
+router.post(
+  "/admin/products/:id/review",
+  requireAdmin,
+  [
+    body("decision").isIn(["approve", "reject"]),
+    body("reason").optional().trim().isLength({ max: 1000 }),
+  ],
+  handleValidationErrors,
+  catalog.adminReviewProduct,
+);
 router.get("/product/:id", catalog.productDetail);
 router.post(
   "/product/:id/rate",

@@ -68,6 +68,9 @@
                 </div>
                 <div class="order-footer" style="margin-top:12px; display:flex; gap:8px;">
                   <a href="/products" class="btn btn-text">Shop More</a>
+                  <% if (!order.auction_id && order.status === 'Pending' && !order.shipment_id && order.payment_method === 'cod') { %>
+                    <button class="btn btn-outline cancel-order" data-order-id="<%= order.id %>" type="button">Cancel order</button>
+                  <% } %>
                 </div>
               </div>
             <% }) %>
@@ -77,5 +80,22 @@
     </div>
   </div>
 </section>
+
+<script>
+document.querySelectorAll('.cancel-order').forEach(button => {
+  button.addEventListener('click', async () => {
+    if (!confirm('Cancel this order before it ships?')) return;
+    button.disabled = true;
+    const response = await fetch(`/orders/${button.dataset.orderId}/cancel`, { method: 'POST' });
+    const result = await response.json();
+    if (!response.ok) {
+      alert(result.message || 'Unable to cancel this order');
+      button.disabled = false;
+      return;
+    }
+    location.reload();
+  });
+});
+</script>
 
 <%- include("partials/footer.ejs") %>

@@ -74,7 +74,7 @@
       </div>
 
       <div class="info-card" style="margin-top:20px;">
-        <h2 class="auth-title" style="font-size:20px;">Your Products</h2>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap"><h2 class="auth-title" style="font-size:20px;">Your Products</h2><a class="btn btn-primary" href="/add-product">Add Product</a></div>
         <% if (!products || products.length === 0) { %>
           <p>No products yet. <a href="/add-product" class="link-primary">Add your first product</a>.</p>
         <% } else { %>
@@ -93,12 +93,22 @@
                 <p style="margin:0 0 4px; color:#111; font-weight:600;">BDT <%= Number(p.price).toFixed(2) %> / <%= p.unit || '' %></p>
                 <p style="margin:0 0 4px; color:#4b5563;">Stock: <%= p.stock_quantity %></p>
                 <p style="margin:0;">
-                  <% if (p.is_verified) { %>
+                  <% if (!p.is_active) { %>
+                    <span style="color:#6b7280;">Status: Deactivated</span>
+                  <% } else if (p.is_verified) { %>
                     <span style="color:#16a34a;">Status: Verified</span>
                   <% } else { %>
                     <span style="color:#9ca3af;">Status: Pending</span>
                   <% } %>
                 </p>
+                <div class="product-management-actions">
+                  <% if (p.is_active) { %>
+                    <a class="btn btn-outline" href="/seller/products/<%= p.id %>/edit">Edit</a>
+                    <form action="/seller/products/<%= p.id %>/deactivate" method="post" onsubmit="return confirm('Deactivate this product? Existing orders remain intact.')"><button class="btn btn-outline" type="submit">Deactivate</button></form>
+                  <% } else { %>
+                    <form action="/seller/products/<%= p.id %>/reactivate" method="post"><button class="btn btn-primary" type="submit">Reactivate for review</button></form>
+                  <% } %>
+                </div>
               </div>
             <% }) %>
           </div>

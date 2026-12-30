@@ -182,6 +182,82 @@ export async function addProduct(req, res) {
   }
 }
 
+export async function editProductPage(req, res) {
+  try {
+    const farmer = await seller.findFarmerId(req.session.user.id);
+    if (!farmer.rowCount) return res.redirect("/create-shop");
+    const product = await seller.findSellerProduct(
+      parseInt(req.params.id, 10),
+      farmer.rows[0].id,
+    );
+    if (!product.rowCount) return res.status(404).send("Product not found");
+    res.render("edit-product.ejs", { product: product.rows[0] });
+  } catch (error) {
+    console.error("Edit product page error:", error);
+    res.status(500).send("Failed to load product editor");
+  }
+}
+
+export async function updateProduct(req, res) {
+  try {
+    const farmer = await seller.findFarmerId(req.session.user.id);
+    if (!farmer.rowCount) return res.redirect("/create-shop");
+    const result = await seller.updateSellerProduct(
+      parseInt(req.params.id, 10),
+      farmer.rows[0].id,
+      {
+        name: req.body.name,
+        description: req.body.description,
+        category: req.body.category,
+        price: Number(req.body.price),
+        stockQuantity: Number(req.body.stock_quantity),
+        unit: req.body.unit,
+        imagePath: req.file ? `/uploads/${req.file.filename}` : null,
+      },
+    );
+    if (!result.rowCount)
+      return res.status(404).send("Active product not found");
+    res.redirect("/my-farm");
+  } catch (error) {
+    console.error("Product update error:", error);
+    res.status(500).send("Failed to update product");
+  }
+}
+
+export async function deactivateProduct(req, res) {
+  try {
+    const farmer = await seller.findFarmerId(req.session.user.id);
+    if (!farmer.rowCount) return res.redirect("/create-shop");
+    const result = await seller.deactivateSellerProduct(
+      parseInt(req.params.id, 10),
+      farmer.rows[0].id,
+    );
+    if (!result.rowCount)
+      return res.status(404).send("Active product not found");
+    res.redirect("/my-farm");
+  } catch (error) {
+    console.error("Product deactivation error:", error);
+    res.status(500).send("Failed to deactivate product");
+  }
+}
+
+export async function reactivateProduct(req, res) {
+  try {
+    const farmer = await seller.findFarmerId(req.session.user.id);
+    if (!farmer.rowCount) return res.redirect("/create-shop");
+    const result = await seller.reactivateSellerProduct(
+      parseInt(req.params.id, 10),
+      farmer.rows[0].id,
+    );
+    if (!result.rowCount)
+      return res.status(404).send("Inactive product not found");
+    res.redirect("/my-farm");
+  } catch (error) {
+    console.error("Product reactivation error:", error);
+    res.status(500).send("Failed to reactivate product");
+  }
+}
+
 export async function sellerOrders(req, res) {
   try {
     const sellerRes = await sellerRepository(req.session.user.id);
