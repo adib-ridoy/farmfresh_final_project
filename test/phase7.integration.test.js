@@ -253,6 +253,16 @@ describe("cart and checkout", () => {
 });
 
 describe("auctions", () => {
+  it("requires login and renders auction history", async () => {
+    const anonymous = await request(app).get("/auction-history");
+    expect(anonymous.status).toBe(302);
+
+    const authenticated = await request(app)
+      .get("/auction-history")
+      .set("Cookie", buyerCookie);
+    expect(authenticated.status).toBe(200);
+  });
+
   it("lists auctions and accepts seller creation", async () => {
     const listing = await request(app).get("/auctions");
     expect(listing.status).toBe(200);
@@ -311,6 +321,16 @@ describe("auctions", () => {
       .send({ message: "Phase7 auction chat" });
     expect(chat.status).toBe(200);
 
+    await pool.query(
+      "UPDATE auctions SET status='ended',ends_at=NOW()-INTERVAL '1 minute' WHERE id=$1",
+      [auctionId],
+    );
+    const endedChat = await request(app)
+      .post(`/auction/${auctionId}/message`)
+      .set("Cookie", buyerCookie)
+      .send({ message: "Too late" });
+    expect(endedChat.status).toBe(400);
+
     const detail = await request(app).get(`/auction/${auctionId}`);
     expect(detail.status).toBe(200);
   });
@@ -339,6 +359,12 @@ describe("auctions", () => {
     );
     expect(winner.rowCount).toBe(1);
     expect(winner.rows[0].winner_id).toBe(buyerId);
+
+    const history = await request(app)
+      .get("/auction-history")
+      .set("Cookie", buyerCookie);
+    expect(history.status).toBe(200);
+    expect(history.text).toContain("Phase7 Winning Auction");
 
     const settled = await request(app)
       .post(`/auction/${auctionId}/settle`)

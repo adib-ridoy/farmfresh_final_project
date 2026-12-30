@@ -3,6 +3,7 @@ import pool from "../config/database.js";
 
 export async function listAuctions(req, res) {
   try {
+    await auctions.runAuctionLifecycle();
     const status = ["scheduled", "live", "ended"].includes(req.query.status)
       ? req.query.status
       : null;
@@ -315,6 +316,22 @@ export async function cancelAuction(req, res) {
     res
       .status(500)
       .json({ success: false, message: "Failed to cancel auction" });
+  }
+}
+
+export async function auctionHistory(req, res) {
+  try {
+    const [winning, attended] = await Promise.all([
+      auctions.findWinningAuctions(req.session.user.id),
+      auctions.findAttendedAuctions(req.session.user.id),
+    ]);
+    res.render("auction-history.ejs", {
+      winningAuctions: winning.rows,
+      attendedAuctions: attended.rows,
+    });
+  } catch (error) {
+    console.error("Auction history error:", error);
+    res.status(500).send("Failed to load auction history");
   }
 }
 

@@ -50,6 +50,7 @@ router.post(
   auction.createAuction,
 );
 router.get("/seller/auctions", requireSeller, auction.sellerAuctions);
+router.get("/auction-history", requireAuth, auction.auctionHistory);
 router.get("/auction/:id/edit", requireSeller, auction.editAuctionPage);
 router.post(
   "/auction/:id/edit",

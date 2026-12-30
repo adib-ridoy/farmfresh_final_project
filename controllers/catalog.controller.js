@@ -9,12 +9,18 @@ export async function home(req, res) {
       catalog.findLatestProducts(8),
       auctions.findAuctions(null),
     ]);
-    const liveAndUpcoming = auctionResult.rows
-      .filter((auction) => ["live", "scheduled"].includes(auction.status))
-      .slice(0, 6);
+    const liveAndUpcoming = auctionResult.rows.filter((auction) =>
+      ["live", "scheduled"].includes(auction.status),
+    );
+    const recentAuctions = auctionResult.rows.filter(
+      (auction) => !["cancelled", "draft"].includes(auction.status),
+    );
+    const homeAuctions = (
+      liveAndUpcoming.length > 0 ? liveAndUpcoming : recentAuctions
+    ).slice(0, 6);
     res.render("index.ejs", {
       products: result.rows,
-      auctions: liveAndUpcoming,
+      auctions: homeAuctions,
     });
   } catch (err) {
     console.error("Home products fetch error", err);
