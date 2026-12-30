@@ -1,4 +1,5 @@
 import * as seller from "../models/seller.repository.js";
+import pool from "../config/database.js";
 
 export function createShopPage(req, res) {
   if (!req.session.user || req.session.user.role !== "seller") {
@@ -199,7 +200,14 @@ export async function sellerOrders(req, res) {
         itemsByOrder[row.order_id].push(row);
       }
     }
-    res.render("seller-orders.ejs", { orders, itemsByOrder });
+    const hubsRes = await pool.query(
+      "SELECT id,hub_name,district,address FROM cold_hubs WHERE is_active=true AND is_verified=false OR is_active=true AND is_verified=true ORDER BY hub_name",
+    );
+    res.render("seller-orders.ejs", {
+      orders,
+      itemsByOrder,
+      hubs: hubsRes.rows,
+    });
   } catch (err) {
     console.error("Seller orders error", err);
     res.status(500).send("Failed to load orders");

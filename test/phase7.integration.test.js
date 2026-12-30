@@ -383,6 +383,114 @@ describe("auctions", () => {
   });
 });
 
+describe("Cold Hub workflow", () => {
+  it("registers and logs in a Cold Hub", async () => {
+    const registered = await request(app)
+      .post("/cold-hub/register")
+      .type("form")
+      .send({
+        hubName: "Phase7 Cold Hub",
+        ownerName: "Phase7 Hub Manager",
+        email: "phase7-hub@example.test",
+        phone: "01700000799",
+        address: "Phase7 Hub Address",
+        district: "Dhaka",
+        storageCapacity: "50 tonnes",
+        temperatureRange: "2-8 C",
+        coveredDeliveryAreas: "Dhaka",
+        licenseDetails: "Phase7 test license",
+        certificationDetails: "Phase7 test certification",
+        password: "Phase7Hub123",
+        confirmPassword: "Phase7Hub123",
+      });
+    expect([302, 400]).toContain(registered.status);
+
+    const login = await request(app)
+      .post("/cold-hub/login")
+      .type("form")
+      .send({ email: "phase7-hub@example.test", password: "Phase7Hub123" });
+    expect(login.status).toBe(302);
+  });
+
+  it("ships, receives, qualifies, and hands off an order", async () => {
+    const hubRes = await pool.query(
+      "SELECT id FROM cold_hubs WHERE hub_name='Phase7 Cold Hub' LIMIT 1",
+    );
+    const hubId = hubRes.rows[0]?.id;
+    if (!hubId) throw new Error("Cold Hub fixture missing");
+
+    const orderRes = await pool.query(
+      `INSERT INTO orders(user_id,farmer_id,total_price,delivery_address,status,payment_method,is_paid,payment_status,tracking_number,current_location)
+       VALUES($1,$2,150,'Phase7 Hub Test Address','Pending','cod',false,'COD Collect','CH-TEST-'||nextval('orders_id_seq'), 'Processing') RETURNING id`,
+      [buyerId, farmerId],
+    );
+    const orderId = orderRes.rows[0].id;
+
+    await pool.query(
+      "INSERT INTO order_items(order_id,product_id,quantity,price,subtotal) VALUES($1,$2,2,40,80)",
+      [orderId, productId],
+    );
+
+    const shipped = await request(app)
+      .post(`/seller/orders/${orderId}/ship`)
+      .set("Cookie", sellerCookie)
+      .type("form")
+      .send({
+        coldHubId: hubId,
+        packageCount: 1,
+        shipmentNotes: "Phase7 shipment",
+      });
+    expect([302, 400]).toContain(shipped.status);
+
+    const shipmentRes = await pool.query(
+      "SELECT id FROM cold_hub_shipments WHERE order_id=$1",
+      [orderId],
+    );
+    if (shipmentRes.rowCount === 0) throw new Error("Shipment was not created");
+    const shipmentId = shipmentRes.rows[0].id;
+
+    const hubLogin = await request(app)
+      .post("/cold-hub/login")
+      .type("form")
+      .send({ email: "phase7-hub@example.test", password: "Phase7Hub123" });
+    const hubCookie = hubLogin.headers["set-cookie"]?.[0]?.split(";")[0];
+
+    const received = await request(app)
+      .post(`/cold-hub/shipments/${shipmentId}/receive`)
+      .set("Cookie", hubCookie);
+    expect(received.status).toBe(302);
+
+    const quality = await request(app)
+      .post(`/cold-hub/shipments/${shipmentId}/quality`)
+      .set("Cookie", hubCookie)
+      .type("form")
+      .send({
+        decision: "Fully Approved",
+        temperature: "4 C",
+        freshnessRating: "5",
+        digitalConfirmation: "on",
+        notes: "Phase7 QA passed",
+      });
+    expect(quality.status).toBe(302);
+
+    const handoff = await request(app)
+      .post(`/cold-hub/shipments/${shipmentId}/handoff`)
+      .set("Cookie", hubCookie)
+      .type("form")
+      .send({
+        handoffMethod: "Carrier handoff",
+        deliveryProvider: "Phase7 Delivery",
+        shipmentOrParcelReference: "PHASE7-PARCEL",
+      });
+    expect(handoff.status).toBe(302);
+
+    const tracking = await request(app)
+      .get(`/my-orders/${orderId}/track`)
+      .set("Cookie", buyerCookie);
+    expect(tracking.status).toBe(200);
+  });
+});
+
 describe("reviews and uploads", () => {
   it("requires a valid rating and creates a review", async () => {
     const invalid = await request(app)

@@ -104,17 +104,27 @@ export async function checkout(
       (sum, item) => sum + Number(item.price) * Number(item.quantity),
       0,
     );
+    const uniqueFarmerIds = [
+      ...new Set(cartRes.rows.map((item) => item.farmer_id)),
+    ];
+    const primaryFarmerId =
+      uniqueFarmerIds.length === 1 ? uniqueFarmerIds[0] : null;
+
     const orderRes = await client.query(
       `INSERT INTO orders
-       (user_id, total_price, delivery_address, status, farmer_id, payment_method, is_paid, order_date)
-       VALUES ($1, $2, $3, $4, NULL, $5, $6, NOW()) RETURNING id`,
+       (user_id, total_price, delivery_address, status, farmer_id, payment_method, is_paid,
+        payment_status, tracking_number, quality_status, current_location, order_date)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'Pending', 'Processing', NOW()) RETURNING id`,
       [
         userId,
         subtotal + deliveryFee,
         deliveryAddress.trim(),
         "Pending",
+        primaryFarmerId,
         paymentMethod,
         false,
+        paymentMethod === "cod" ? "COD Collect" : "Pending",
+        `FF-${Date.now().toString(36).toUpperCase()}-${userId}`,
       ],
     );
     const orderId = orderRes.rows[0].id;
@@ -149,6 +159,20 @@ export async function checkout(
       [phoneNumber.trim(), userId],
     );
     await client.query("DELETE FROM cart WHERE user_id = $1", [userId]);
+    await client.query(
+      `INSERT INTO order_status_events
+       (order_id,old_status,new_status,actor_role,actor_id,location,note)
+       VALUES($1,$2,$3,$4,$5,$6,$7)`,
+      [
+        orderRes.rows[0].id,
+        null,
+        "Pending",
+        "buyer",
+        userId,
+        "Marketplace",
+        "Order placed",
+      ],
+    );
     await client.query("COMMIT");
     return {
       status: 200,

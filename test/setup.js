@@ -22,6 +22,17 @@ export async function resetTestDatabase() {
       "DELETE FROM cart WHERE user_id IN (SELECT id FROM users WHERE email LIKE $1)",
       ["phase7-%"],
     );
+    await client.query("DELETE FROM quality_assurance_images");
+    await client.query("DELETE FROM quality_assurance_items");
+    await client.query("DELETE FROM quality_assurances");
+    await client.query("DELETE FROM cold_hub_handoffs");
+    await client.query("DELETE FROM cold_hub_disputes");
+    await client.query("DELETE FROM order_status_events");
+    await client.query("DELETE FROM cold_hub_notifications");
+    await client.query("DELETE FROM shipment_items");
+    await client.query("DELETE FROM cold_hub_shipments");
+    await client.query("DELETE FROM cold_hub_users");
+    await client.query("DELETE FROM cold_hubs");
     await client.query(
       "DELETE FROM order_items WHERE order_id IN (SELECT id FROM orders WHERE user_id IN (SELECT id FROM users WHERE email LIKE $1))",
       ["phase7-%"],

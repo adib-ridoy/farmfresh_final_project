@@ -1,0 +1,38 @@
+<%- include("partials/header.ejs") %>
+<section class="page-header">
+  <div class="container">
+    <h1 class="page-title"><%= hub.hub_name %> Dashboard</h1>
+    <p class="page-subtitle">Shipment reception and quality assurance operations</p>
+  </div>
+</section>
+
+<section class="cart-page">
+  <div class="container">
+    <div class="bid-stats-row" style="grid-template-columns:repeat(5,1fr)">
+      <div class="bid-stat"><span class="stat-number"><%= counts.pending_receipt %></span><span class="stat-text">Pending Reception</span></div>
+      <div class="bid-stat"><span class="stat-number"><%= counts.pending_quality %></span><span class="stat-text">Waiting QA</span></div>
+      <div class="bid-stat"><span class="stat-number"><%= counts.approved %></span><span class="stat-text">Approved</span></div>
+      <div class="bid-stat"><span class="stat-number"><%= counts.rejected %></span><span class="stat-text">Rejected</span></div>
+      <div class="bid-stat"><span class="stat-number"><%= counts.handed_off %></span><span class="stat-text">Handed Off</span></div>
+    </div>
+
+    <div style="display:flex;gap:10px;margin:20px 0;">
+      <a class="btn btn-outline" href="/cold-hub/shipments">All Shipments</a>
+      <a class="btn btn-outline" href="/cold-hub/shipments?status=Pending%20Hub%20Receipt">Inbound</a>
+      <a class="btn btn-outline" href="/cold-hub/shipments?status=Quality%20Assurance%20Pending">Waiting QA</a>
+      <a class="btn btn-outline" href="/cold-hub/shipments?status=Quality%20Approved">Approved</a>
+    </div>
+
+    <div class="bid-history-section">
+      <div class="section-title"><h2>Recent Shipments</h2></div>
+      <% if (!shipments || shipments.length === 0) { %>
+        <p>No shipments assigned yet.</p>
+      <% } else { %>
+        <div class="bid-history-table"><table><thead><tr><th>Shipment</th><th>Order</th><th>Buyer</th><th>Farm</th><th>Status</th><th></th></tr></thead><tbody>
+          <% shipments.forEach(s => { %><tr><td><strong><%= s.shipment_number %></strong></td><td>#<%= s.order_id %></td><td><%= s.buyer_name %></td><td><%= s.farm_name || '-' %></td><td><%= s.status %></td><td><a class="btn btn-outline" href="/cold-hub/shipments/<%= s.id %>">Open</a></td></tr><% }) %>
+        </tbody></table></div>
+      <% } %>
+    </div>
+  </div>
+</section>
+<%- include("partials/footer.ejs") %>

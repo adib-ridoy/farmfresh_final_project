@@ -1,0 +1,114 @@
+<%- include("partials/header.ejs") %>
+<section class="page-header">
+  <div class="container">
+    <h1 class="page-title">Shipment <%= shipment.shipment_number %></h1>
+    <p class="page-subtitle">Order #<%= shipment.order_id %> - <%= shipment.status %></p>
+  </div>
+</section>
+
+<section class="auction-detail-section">
+  <div class="container">
+    <div class="auction-detail-grid">
+      <div>
+        <div class="auction-info-detail">
+          <h2>Shipment Information</h2>
+          <div class="lot-specifications">
+            <div class="spec-item"><i class="fas fa-user"></i><div><strong>Buyer</strong><span><%= shipment.buyer_name %></span></div></div>
+            <div class="spec-item"><i class="fas fa-phone"></i><div><strong>Phone</strong><span><%= shipment.buyer_phone || 'N/A' %></span></div></div>
+            <div class="spec-item"><i class="fas fa-store"></i><div><strong>Seller</strong><span><%= shipment.seller_name %></span></div></div>
+            <div class="spec-item"><i class="fas fa-map-marker-alt"></i><div><strong>Delivery Address</strong><span><%= shipment.delivery_address %></span></div></div>
+          </div>
+
+          <h3>Products</h3>
+          <div class="bid-history-table"><table><thead><tr><th>Product</th><th>Quantity</th><th>Accepted</th><th>Rejected</th></tr></thead><tbody>
+          <% items.forEach(item => { %><tr><td><%= item.product_name %></td><td><%= item.quantity %> <%= item.unit || '' %></td><td><%= item.accepted_quantity ?? '-' %></td><td><%= item.rejected_quantity ?? '-' %></td></tr><% }) %>
+          </tbody></table></div>
+
+          <% if (qa) { %>
+            <div class="auction-description-box" style="margin-top:30px">
+              <h3>Quality Assurance Result</h3>
+              <p><strong>Decision:</strong> <%= qa.decision %></p>
+              <p><strong>Temperature:</strong> <%= qa.temperature || '-' %></p>
+              <p><strong>Freshness:</strong> <%= qa.freshness_rating ? qa.freshness_rating + '/5' : '-' %></p>
+              <p><strong>Appearance:</strong> <%= qa.appearance_status || '-' %></p>
+              <p><strong>Packaging:</strong> <%= qa.packaging_status || '-' %></p>
+              <p><strong>Notes:</strong> <%= qa.notes || '-' %></p>
+              <% if (qaImages && qaImages.length) { %>
+                <h4>Evidence Images</h4>
+                <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:12px">
+                  <% qaImages.forEach(image => { %><img src="<%= image.image_url %>" alt="QA evidence" style="width:100%;height:140px;object-fit:cover;border-radius:8px"><% }) %>
+                </div>
+              <% } %>
+            </div>
+          <% } %>
+        </div>
+      </div>
+
+      <aside class="bidding-panel">
+        <div class="place-bid-card">
+          <h3>Shipment Status</h3>
+          <p><strong><%= shipment.status %></strong></p>
+          <% if (shipment.status === 'Pending Hub Receipt') { %>
+            <form action="/cold-hub/shipments/<%= shipment.id %>/receive" method="post"><button class="btn btn-primary btn-block" type="submit">Confirm Receipt</button></form>
+          <% } %>
+        </div>
+
+        <% if (shipment.status === 'Quality Assurance Pending') { %>
+          <div class="place-bid-card">
+            <h3>Quality Assurance</h3>
+            <form action="/cold-hub/shipments/<%= shipment.id %>/quality" method="post" enctype="multipart/form-data">
+              <select name="decision" required style="width:100%;padding:12px;margin-bottom:10px"><option value="Fully Approved">Fully Approved</option><option value="Partially Approved">Partially Approved</option><option value="Rejected">Rejected</option><option value="Needs Resubmission">Needs Resubmission</option></select>
+              <div style="margin:12px 0">
+                <strong>Per-item quantities</strong>
+                <% items.forEach(item => { %>
+                  <div style="border:1px solid #e5e7eb;border-radius:8px;padding:10px;margin-top:8px">
+                    <strong><%= item.product_name %></strong>
+                    <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:8px">
+                      <input name="received_<%= item.id %>" type="number" min="0" value="<%= item.quantity %>" placeholder="Received">
+                      <input name="accepted_<%= item.id %>" type="number" min="0" value="<%= item.quantity %>" placeholder="Accepted">
+                      <input name="rejected_<%= item.id %>" type="number" min="0" value="0" placeholder="Rejected">
+                    </div>
+                  </div>
+                <% }) %>
+              </div>
+              <input name="temperature" placeholder="Temperature" style="width:100%;padding:12px;margin-bottom:10px">
+              <input name="freshnessRating" type="number" min="1" max="5" placeholder="Freshness 1-5" style="width:100%;padding:12px;margin-bottom:10px">
+              <input name="appearanceStatus" placeholder="Appearance status" style="width:100%;padding:12px;margin-bottom:10px">
+              <input name="packagingStatus" placeholder="Packaging status" style="width:100%;padding:12px;margin-bottom:10px">
+              <input name="moistureStatus" placeholder="Moisture / contamination status" style="width:100%;padding:12px;margin-bottom:10px">
+              <input name="odorStatus" placeholder="Odor status" style="width:100%;padding:12px;margin-bottom:10px">
+              <input name="expiryOrHarvestDate" type="date" style="width:100%;padding:12px;margin-bottom:10px">
+              <textarea name="defects" placeholder="Defects or damage" rows="3" style="width:100%;padding:12px;margin-bottom:10px"></textarea>
+              <textarea name="rejectionReason" placeholder="Rejection reason" rows="2" style="width:100%;padding:12px;margin-bottom:10px"></textarea>
+              <textarea name="notes" placeholder="Inspector notes" rows="3" style="width:100%;padding:12px;margin-bottom:10px"></textarea>
+              <select name="imageStage" style="width:100%;padding:12px;margin-bottom:10px"><option value="unopened">Unopened package</option><option value="opened">Opened package</option><option value="individual">Individual produce</option><option value="damage">Damage evidence</option><option value="scale">Scale / weight</option><option value="temperature">Temperature reading</option><option value="final">Final approved package</option></select>
+              <input name="qaImages" type="file" accept="image/jpeg,image/png,image/webp" multiple style="width:100%;margin-bottom:10px">
+              <label style="display:block;margin-bottom:10px"><input name="digitalConfirmation" type="checkbox" required> I confirm this quality assurance</label>
+              <button class="btn btn-primary btn-block" type="submit">Submit Quality Assurance</button>
+            </form>
+          </div>
+        <% } %>
+
+        <% if (shipment.status === 'Quality Approved' || shipment.status === 'Quality Partially Approved') { %>
+          <div class="place-bid-card">
+            <h3>Delivery Handoff</h3>
+            <form action="/cold-hub/shipments/<%= shipment.id %>/handoff" method="post" enctype="multipart/form-data">
+              <input name="handoffMethod" placeholder="Handoff method" required style="width:100%;padding:12px;margin-bottom:10px">
+              <input name="deliveryProvider" placeholder="Delivery provider" style="width:100%;padding:12px;margin-bottom:10px">
+              <input name="shipmentOrParcelReference" placeholder="Shipment / parcel reference" style="width:100%;padding:12px;margin-bottom:10px">
+              <input name="receiptImage" type="file" accept="image/jpeg,image/png,image/webp" style="width:100%;margin-bottom:10px">
+              <button class="btn btn-primary btn-block" type="submit">Confirm Handoff</button>
+            </form>
+          </div>
+        <% } %>
+      </aside>
+    </div>
+
+    <section class="bid-history-section"><div class="section-title"><h2>Shipment Timeline</h2></div>
+      <div class="bid-history-table"><table><thead><tr><th>Status</th><th>Location</th><th>Actor</th><th>Time</th><th>Note</th></tr></thead><tbody>
+        <% events.forEach(event => { %><tr><td><strong><%= event.new_status %></strong></td><td><%= event.location || '-' %></td><td><%= event.actor_name || event.actor_role %></td><td><%= new Date(event.created_at).toLocaleString() %></td><td><%= event.note || '-' %></td></tr><% }) %>
+      </tbody></table></div>
+    </section>
+  </div>
+</section>
+<%- include("partials/footer.ejs") %>

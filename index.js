@@ -17,6 +17,7 @@ import accountRoutes from "./routes/account.routes.js";
 import sellerRoutes from "./routes/seller.routes.js";
 import authRoutes from "./routes/auth.routes.js";
 import auctionRoutes from "./routes/auction.routes.js";
+import coldHubRoutes from "./routes/cold-hub.routes.js";
 import { runAuctionLifecycle } from "./models/auction.repository.js";
 
 const app = express();
@@ -188,6 +189,7 @@ app.use(accountRoutes);
 app.use(sellerRoutes);
 app.use(authRoutes);
 app.use(auctionRoutes);
+app.use(coldHubRoutes);
 
 app.use(notFoundHandler);
 app.use(errorHandler);

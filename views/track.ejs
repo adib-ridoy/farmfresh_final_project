@@ -1,0 +1,78 @@
+<%- include("partials/header.ejs") %>
+
+<section class="page-header">
+  <div class="container">
+    <h1 class="page-title">Track Your Order</h1>
+    <p class="page-subtitle">Follow your product from the farm to Cold Hub and delivery</p>
+    <nav class="breadcrumb">
+      <a href="/" class="breadcrumb-link">Home</a>
+      <span class="breadcrumb-separator">/</span>
+      <span class="breadcrumb-current">Order <%= order.id %></span>
+    </nav>
+  </div>
+</section>
+
+<section class="auction-detail-section">
+  <div class="container">
+    <div class="auction-info-detail">
+      <div class="lot-specifications">
+        <div class="spec-item"><i class="fas fa-box"></i><div><strong>Order Number</strong><span>#<%= order.id %></span></div></div>
+        <div class="spec-item"><i class="fas fa-map-marker-alt"></i><div><strong>Current Location</strong><span><%= order.current_location || 'Processing' %></span></div></div>
+        <div class="spec-item"><i class="fas fa-truck"></i><div><strong>Tracking Number</strong><span><%= order.tracking_number || order.shipment_number || 'Pending' %></span></div></div>
+        <div class="spec-item"><i class="fas fa-clock"></i><div><strong>Estimated Delivery</strong><span><%= order.estimated_delivery_at ? new Date(order.estimated_delivery_at).toLocaleString() : 'Pending' %></span></div></div>
+      </div>
+
+      <div style="margin:25px 0">
+        <h3>Current Status</h3>
+        <span class="badge badge-verified"><%= order.status %></span>
+        <% if (order.quality_status) { %>
+          <p style="margin-top:12px">Quality Status: <strong><%= order.quality_status %></strong></p>
+        <% } %>
+      </div>
+
+      <% if (order.qa_decision) { %>
+        <div class="auction-description-box">
+          <h3>Cold Hub Quality Assurance</h3>
+          <p><strong>Decision:</strong> <%= order.qa_decision %></p>
+          <% if (order.temperature) { %><p><strong>Temperature:</strong> <%= order.temperature %></p><% } %>
+          <% if (order.freshness_rating) { %><p><strong>Freshness Rating:</strong> <%= order.freshness_rating %>/5</p><% } %>
+          <% if (order.appearance_status) { %><p><strong>Appearance:</strong> <%= order.appearance_status %></p><% } %>
+          <% if (order.packaging_status) { %><p><strong>Packaging:</strong> <%= order.packaging_status %></p><% } %>
+          <% if (order.notes) { %><p><strong>Notes:</strong> <%= order.notes %></p><% } %>
+
+          <% if (qaImages && qaImages.length) { %>
+            <h4>Quality Evidence</h4>
+            <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:12px">
+              <% qaImages.forEach(image => { %>
+                <figure style="margin:0">
+                  <img src="<%= image.image_url %>" alt="Cold Hub evidence" style="width:100%;height:140px;object-fit:cover;border-radius:8px">
+                  <figcaption style="font-size:12px;color:#666"><%= image.stage %><br><%= image.description || '' %></figcaption>
+                </figure>
+              <% }) %>
+            </div>
+          <% } %>
+        </div>
+      <% } %>
+
+      <div class="bid-history-section">
+        <div class="section-title"><h2>Order Timeline</h2></div>
+        <div class="bid-history-table">
+          <table>
+            <thead><tr><th>Status</th><th>Location</th><th>Actor</th><th>Time</th><th>Note</th></tr></thead>
+            <tbody>
+              <% if (!events || events.length === 0) { %>
+                <tr><td colspan="5">No tracking events yet.</td></tr>
+              <% } else { %>
+                <% events.forEach(event => { %>
+                  <tr><td><strong><%= event.new_status %></strong></td><td><%= event.location || '-' %></td><td><%= event.actor_name || event.actor_role %></td><td><%= new Date(event.created_at).toLocaleString() %></td><td><%= event.note || '-' %></td></tr>
+                <% }) %>
+              <% } %>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<%- include("partials/footer.ejs") %>

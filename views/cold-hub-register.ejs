@@ -1,0 +1,81 @@
+<%- include("partials/header.ejs") %>
+<section class="page-header">
+  <div class="container">
+    <h1 class="page-title">Join as a Cold Hub</h1>
+    <p class="page-subtitle">
+      Register your cold storage facility for quality assurance operations
+    </p>
+  </div>
+</section>
+<section class="seller-application" style="padding: 40px 0">
+  <div class="container" style="max-width: 760px">
+    <form class="auth-form" action="/cold-hub/register" method="post">
+      <div class="form-row">
+        <div class="form-group">
+          <label>Hub Name</label><input name="hubName" required />
+        </div>
+        <div class="form-group">
+          <label>Owner / Manager Name</label><input name="ownerName" required />
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label>Email</label><input name="email" type="email" required />
+        </div>
+        <div class="form-group">
+          <label>Phone</label><input name="phone" required />
+        </div>
+      </div>
+      <div class="form-group">
+        <label>Address</label
+        ><textarea name="address" rows="3" required></textarea>
+      </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label>District</label><input name="district" />
+        </div>
+        <div class="form-group">
+          <label>Storage Capacity</label
+          ><input name="storageCapacity" placeholder="e.g. 50 tonnes" />
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label>Temperature Range</label
+          ><input name="temperatureRange" placeholder="e.g. 2-8 C" />
+        </div>
+        <div class="form-group">
+          <label>Covered Delivery Areas</label
+          ><input name="coveredDeliveryAreas" />
+        </div>
+      </div>
+      <div class="form-group">
+        <label>License Details</label
+        ><textarea name="licenseDetails" rows="2"></textarea>
+      </div>
+      <div class="form-group">
+        <label>Certification Details</label
+        ><textarea name="certificationDetails" rows="2"></textarea>
+      </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label>Password</label
+          ><input name="password" type="password" minlength="8" required />
+        </div>
+        <div class="form-group">
+          <label>Confirm Password</label
+          ><input
+            name="confirmPassword"
+            type="password"
+            minlength="8"
+            required
+          />
+        </div>
+      </div>
+      <button class="btn btn-primary btn-block" type="submit">
+        Register Cold Hub
+      </button>
+    </form>
+  </div>
+</section>
+<%- include("partials/footer.ejs") %>
