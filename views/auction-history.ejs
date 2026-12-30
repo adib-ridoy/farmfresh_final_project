@@ -1,0 +1,78 @@
+<%- include("partials/header.ejs") %>
+
+<section class="page-header">
+  <div class="container">
+    <h1 class="page-title">Auction History</h1>
+    <p class="page-subtitle">Review auctions you won and auctions you attended</p>
+    <nav class="breadcrumb">
+      <a href="/" class="breadcrumb-link">Home</a>
+      <span class="breadcrumb-separator">/</span>
+      <a href="/auctions" class="breadcrumb-link">Auctions</a>
+      <span class="breadcrumb-separator">/</span>
+      <span class="breadcrumb-current">Auction History</span>
+    </nav>
+  </div>
+</section>
+
+<section class="cart-page">
+  <div class="container">
+    <section class="bid-history-section">
+      <div class="section-title">
+        <h2><i class="fas fa-trophy" style="color:#2ecc71"></i> Won Auctions</h2>
+        <span class="live-indicator"><%= winningAuctions.length %> won</span>
+      </div>
+
+      <% if (!winningAuctions || winningAuctions.length === 0) { %>
+        <p style="color:#666">You have not won any auctions yet.</p>
+      <% } else { %>
+        <div class="bid-history-table">
+          <table>
+            <thead><tr><th>Auction</th><th>Quantity</th><th>Winning Bid</th><th>Status</th><th>Result</th></tr></thead>
+            <tbody>
+              <% winningAuctions.forEach(a => { %>
+                <tr class="winning-bid">
+                  <td><strong><%= a.title %></strong><br><small><%= a.farm_name %></small></td>
+                  <td><%= a.quantity %> <%= a.unit %></td>
+                  <td class="bid-amount-cell">৳<%= Number(a.winner_price || a.current_bid).toFixed(2) %></td>
+                  <td><span class="status-badge winning"><%= a.payment_status || 'pending' %></span></td>
+                  <td><a class="btn btn-outline" href="/auction/<%= a.id %>">View Auction</a><% if (a.order_id) { %> <a class="btn btn-primary" href="/my-orders">View Order</a><% } %></td>
+                </tr>
+              <% }) %>
+            </tbody>
+          </table>
+        </div>
+      <% } %>
+    </section>
+
+    <section class="bid-history-section">
+      <div class="section-title">
+        <h2><i class="fas fa-history" style="color:#2ecc71"></i> Attended Auctions</h2>
+        <span class="live-indicator"><%= attendedAuctions.length %> attended</span>
+      </div>
+
+      <% if (!attendedAuctions || attendedAuctions.length === 0) { %>
+        <p style="color:#666">You have not attended or bid on any auctions yet.</p>
+      <% } else { %>
+        <div class="bid-history-table">
+          <table>
+            <thead><tr><th>Auction</th><th>Status</th><th>Quantity</th><th>Current Bid</th><th>Ends</th><th></th></tr></thead>
+            <tbody>
+              <% attendedAuctions.forEach(a => { %>
+                <tr>
+                  <td><strong><%= a.title %></strong><br><small><%= a.farm_name %></small></td>
+                  <td><span class="status-badge <%= a.status === 'live' ? 'winning' : 'outbid' %>"><%= a.status %></span></td>
+                  <td><%= a.quantity %> <%= a.unit %></td>
+                  <td class="bid-amount-cell">৳<%= Number(a.current_bid).toFixed(2) %></td>
+                  <td><%= new Date(a.ends_at).toLocaleString() %></td>
+                  <td><a class="btn btn-outline" href="/auction/<%= a.id %>">View Auction</a></td>
+                </tr>
+              <% }) %>
+            </tbody>
+          </table>
+        </div>
+      <% } %>
+    </section>
+  </div>
+</section>
+
+<%- include("partials/footer.ejs") %>

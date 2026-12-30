@@ -192,6 +192,7 @@
         <% auctions.forEach(a => { %>
           <article class="auction-card">
             <div class="auction-header"><span class="auction-badge live"><%= a.status %></span></div>
+            <% if (a.image_url) { %><div class="auction-image"><img src="<%= a.image_url %>" alt="<%= a.title %>" onerror="this.onerror=null;this.style.display='none'"></div><% } %>
             <div class="auction-content">
               <h3><a href="/auction/<%= a.id %>"><%= a.title %></a></h3>
               <p><%= a.quantity %> <%= a.unit %> from <%= a.farm_name %></p>
@@ -208,7 +209,7 @@
 
 <% if (false) { %>
 <!-- Legacy auction preview -->
-<section id="auctions" class="live-auctions">
+<section class="live-auctions">
     <div class="container">
         <div class="section-header">
             <div>

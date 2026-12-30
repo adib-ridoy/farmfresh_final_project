@@ -1,41 +1,132 @@
 <%- include("partials/header.ejs") %>
-<section class="cart-page">
+<section class="page-header" style="padding: 120px 0 60px;">
   <div class="container">
-    <h1><%= auction.title %></h1>
-    <p>Status: <strong id="auctionStatus"><%= auction.status %></strong></p>
-    <p>Quantity: <%= auction.quantity %> <%= auction.unit %></p>
-    <p>Current bid: ৳<strong id="currentBid"><%= auction.current_bid || auction.starting_price %></strong></p>
-    <p>Highest bidder: <span id="highestBidder"><%= auction.highest_bidder_name || 'No bids yet' %></span></p>
-    <p>Ends: <%= new Date(auction.ends_at).toLocaleString() %></p>
+    <h1 class="page-title"><%= auction.title %></h1>
+    <p class="page-subtitle">Live auction by <%= auction.farm_name %></p>
+    <nav class="breadcrumb">
+      <a href="/" class="breadcrumb-link">Home</a>
+      <span class="breadcrumb-separator">/</span>
+      <a href="/auctions" class="breadcrumb-link">Auctions</a>
+      <span class="breadcrumb-separator">/</span>
+      <span class="breadcrumb-current"><%= auction.title %></span>
+    </nav>
+  </div>
+</section>
 
-    <% if (user && auction.status === 'live') { %>
-      <form id="bidForm" style="margin:20px 0;">
-        <input id="bidAmount" type="number" min="<%= Number(auction.current_bid || auction.starting_price) + Number(auction.minimum_increment) %>" step="<%= auction.minimum_increment %>" required>
-        <button class="btn btn-primary" type="submit">Place Bid</button>
-      </form>
-    <% } %>
+<section class="auction-detail-section">
+  <div class="container">
+    <div class="auction-detail-grid">
+      <div class="auction-main-content">
+        <div class="auction-status-banner <%= auction.status === 'live' ? 'live' : '' %>">
+          <div class="status-indicator">
+            <span class="live-pulse"></span>
+            <span class="status-text"><%= auction.status === 'live' ? 'AUCTION LIVE' : auction.status.toUpperCase() %></span>
+          </div>
+          <div class="auction-meta">
+            <span class="auction-batch">Auction #<%= auction.id %></span>
+          </div>
+        </div>
 
-    <% if (user && auction.status === 'ended' && auction.winner_id === user.id) { %>
-      <form id="settleForm" style="margin:20px 0;">
-        <input name="deliveryAddress" placeholder="Delivery address" required>
-        <select name="paymentMethod" required><option value="cod">Cash on Delivery</option><option value="bkash">bKash</option><option value="nagad">Nagad</option><option value="card">Card</option><option value="bank">Bank</option></select>
-        <button class="btn btn-primary" type="submit">Create Winning Order</button>
-      </form>
-    <% } %>
+        <div class="main-auction-image">
+          <img src="<%= auction.image_url || 'data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%22600%22 height=%22400%22%3E%3Crect width=%22600%22 height=%22400%22 fill=%22%23e8f5e9%22/%3E%3Ctext x=%2250%25%22 y=%2250%25%22 dominant-baseline=%22middle%22 text-anchor=%22middle%22 font-family=%22Arial%22 font-size=%2232%22 fill=%22%232ecc71%22%3EAuction Item%3C/text%3E%3C/svg%3E' %>" alt="<%= auction.title %>" onerror="this.onerror=null;this.style.display='none'">
+          <div class="auction-image-badges"><span class="badge badge-verified"><%= auction.status %></span></div>
+        </div>
 
-    <div style="display:grid; grid-template-columns:1fr 1fr; gap:20px;">
-      <section>
-        <h2>Bid History</h2>
-        <div id="bidHistory"><% bids.forEach(b => { %><p><strong><%= b.bidder_name %></strong>: ৳<%= b.bid_amount %></p><% }) %></div>
-      </section>
-      <section>
-        <h2>Auction Chat</h2>
-        <div id="chatMessages" style="max-height:300px; overflow:auto;"><% messages.forEach(m => { %><p><strong><%= m.user_name %></strong>: <%= m.message %></p><% }) %></div>
-        <% if (user) { %>
-          <form id="chatForm"><input id="chatInput" maxlength="500" required><button class="btn btn-outline" type="submit">Send</button></form>
-        <% } else { %><p><a href="/login">Login</a> to chat.</p><% } %>
-      </section>
+        <div class="auction-info-detail">
+          <div class="auction-seller-card">
+            <div class="seller-avatar">
+              <i class="fas fa-store" style="font-size:34px;color:#2ecc71"></i>
+              <span class="verified-badge"><i class="fas fa-check"></i></span>
+            </div>
+            <div class="seller-info">
+              <h3><%= auction.farm_name %></h3>
+              <p><i class="fas fa-map-marker-alt"></i> <%= auction.location || auction.district || 'Bangladesh' %></p>
+            </div>
+          </div>
+
+          <div class="auction-description-box">
+            <h3>Lot Description</h3>
+            <p><%= auction.description || 'No description provided.' %></p>
+            <div class="lot-specifications">
+              <div class="spec-item"><i class="fas fa-box"></i><div><strong>Quantity</strong><span><%= auction.quantity %> <%= auction.unit %></span></div></div>
+              <div class="spec-item"><i class="fas fa-tag"></i><div><strong>Starting Price</strong><span>৳<%= auction.starting_price %></span></div></div>
+              <div class="spec-item"><i class="fas fa-layer-group"></i><div><strong>Minimum Increment</strong><span>৳<%= auction.minimum_increment %></span></div></div>
+              <div class="spec-item"><i class="fas fa-truck"></i><div><strong>Delivery</strong><span><%= auction.delivery_location || 'Seller to confirm' %></span></div></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <aside class="bidding-panel">
+        <div class="timer-card">
+          <h3><i class="fas fa-clock"></i> Time Remaining</h3>
+          <div id="countdownTimer" class="countdown-timer"><span class="time-block"><span id="countdown" class="time-number">--</span><span class="time-label">Remaining</span></span></div>
+          <p class="auction-end-time">Ends <%= new Date(auction.ends_at).toLocaleString() %></p>
+        </div>
+
+        <div class="current-bid-card">
+          <div class="bid-info-row">
+            <span class="bid-label">Current Bid</span>
+            <span class="bid-amount-large">৳<strong id="currentBid"><%= auction.current_bid || auction.starting_price %></strong></span>
+            <span class="bid-per-kg"><%= auction.quantity %> <%= auction.unit %> lot</span>
+          </div>
+          <div class="bid-stats-row">
+            <div class="bid-stat"><span class="stat-number"><%= bids.length %></span><span class="stat-text">Bids</span></div>
+            <div class="bid-stat"><span class="stat-number" id="highestBidder"><%= auction.highest_bidder_name || 'No bids' %></span><span class="stat-text">Highest Bidder</span></div>
+          </div>
+        </div>
+
+        <% if (user && auction.status === 'live') { %>
+          <div class="place-bid-card">
+            <h3>Place Your Bid</h3>
+            <form id="bidForm">
+              <div class="bid-input-container"><span class="currency-symbol">৳</span><input id="bidAmount" class="bid-amount-input" type="number" min="<%= Number(auction.current_bid || auction.starting_price) + Number(auction.minimum_increment) %>" step="<%= auction.minimum_increment %>" required></div>
+              <button class="btn btn-primary btn-block" type="submit">Place Bid</button>
+            </form>
+            <p class="bid-notice"><i class="fas fa-shield-alt"></i> Minimum increment: ৳<%= auction.minimum_increment %></p>
+          </div>
+        <% } else if (!user) { %>
+          <div class="place-bid-card"><p><a href="/login" class="btn btn-primary btn-block">Login to Bid</a></p></div>
+        <% } %>
+
+        <% if (user && auction.status === 'ended' && auction.winner_id === user.id) { %>
+          <div class="place-bid-card">
+            <h3>Create Winning Order</h3>
+            <form id="settleForm">
+              <input name="deliveryAddress" placeholder="Delivery address" required style="width:100%;padding:12px;margin-bottom:10px">
+              <select name="paymentMethod" required style="width:100%;padding:12px;margin-bottom:10px"><option value="cod">Cash on Delivery</option><option value="bkash">bKash</option><option value="nagad">Nagad</option><option value="card">Card</option><option value="bank">Bank</option></select>
+              <button class="btn btn-primary btn-block" type="submit">Create Winning Order</button>
+            </form>
+          </div>
+        <% } %>
+      </aside>
     </div>
+
+    <section class="bid-history-section">
+      <div class="section-title"><h2>Bid History</h2><span class="live-indicator"><span class="pulse-dot"></span> Live updates</span></div>
+      <div class="bid-history-table">
+        <table><thead><tr><th>Bidder</th><th>Bid</th><th>Time</th></tr></thead>
+          <tbody id="bidHistory"><% bids.forEach((b,index) => { %><tr class="<%= index === 0 ? 'winning-bid' : '' %>"><td><%= b.bidder_name %></td><td class="bid-amount-cell">৳<%= b.bid_amount %></td><td><%= new Date(b.bid_time).toLocaleString() %></td></tr><% }) %></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="auction-chat-section">
+      <div class="section-title"><h2>Auction Chat</h2><span class="chat-info">Messages are visible to auction participants</span></div>
+      <div class="chat-container">
+        <div class="chat-messages-area" id="chatMessages">
+          <% if (messages.length === 0) { %><p class="msg-text">No messages yet.</p><% } %>
+          <% messages.forEach(m => { %><div class="chat-msg"><div class="msg-content"><div class="msg-header"><span class="msg-user"><%= m.user_name %></span><span class="msg-time"><%= new Date(m.created_at).toLocaleTimeString() %></span></div><p class="msg-text"><%= m.message %></p></div></div><% }) %>
+        </div>
+        <% if (auction.status === 'live' && user) { %>
+          <form id="chatForm" class="chat-input-area"><input id="chatInput" class="chat-message-input" maxlength="500" placeholder="Write a message" required><button class="btn btn-primary" type="submit"><i class="fas fa-paper-plane"></i></button></form>
+        <% } else if (auction.status !== 'live') { %>
+          <div class="chat-input-area"><p class="chat-info" style="margin:0">Chat closed because this auction has ended.</p></div>
+        <% } else { %>
+          <div class="chat-input-area"><p><a href="/login" class="btn btn-outline">Login to chat</a></p></div>
+        <% } %>
+      </div>
+    </section>
   </div>
 </section>
 <script src="/socket.io/socket.io.js"></script>
@@ -46,16 +137,62 @@ socket.on('bid:update', data => {
   if (data.auctionId !== <%= auction.id %>) return;
   document.getElementById('currentBid').textContent = data.bidAmount;
   document.getElementById('highestBidder').textContent = data.bidderName;
+
+  const row = document.createElement('tr');
+  row.className = 'winning-bid';
+  const bidderCell = document.createElement('td');
+  bidderCell.textContent = data.bidderName;
+  const amountCell = document.createElement('td');
+  amountCell.className = 'bid-amount-cell';
+  amountCell.textContent = `৳${data.bidAmount}`;
+  const timeCell = document.createElement('td');
+  timeCell.textContent = new Date().toLocaleString();
+  row.append(bidderCell, amountCell, timeCell);
+
+  const history = document.getElementById('bidHistory');
+  history.querySelectorAll('.winning-bid').forEach((oldRow) => oldRow.classList.remove('winning-bid'));
+  history.prepend(row);
 });
 socket.on('chat:update', data => {
   if (data.auctionId !== <%= auction.id %>) return;
-  const p = document.createElement('p');
-  const strong = document.createElement('strong');
-  strong.textContent = data.userName;
-  p.appendChild(strong);
-  p.append(`: ${data.message}`);
-  document.getElementById('chatMessages').appendChild(p);
+  const message = document.createElement('div');
+  message.className = 'chat-msg';
+  const content = document.createElement('div');
+  content.className = 'msg-content';
+  const header = document.createElement('div');
+  header.className = 'msg-header';
+  const user = document.createElement('span');
+  user.className = 'msg-user';
+  user.textContent = data.userName;
+  const time = document.createElement('span');
+  time.className = 'msg-time';
+  time.textContent = new Date().toLocaleTimeString();
+  const text = document.createElement('p');
+  text.className = 'msg-text';
+  text.textContent = data.message;
+  header.append(user, time);
+  content.append(header, text);
+  message.append(content);
+  document.getElementById('chatMessages').appendChild(message);
 });
+
+const auctionEnd = new Date('<%= new Date(auction.ends_at).toISOString() %>').getTime();
+const countdown = document.getElementById('countdown');
+function updateCountdown() {
+  const remaining = auctionEnd - Date.now();
+  if (remaining <= 0) {
+    countdown.textContent = 'Ended';
+    const chatForm = document.getElementById('chatForm');
+    if (chatForm) chatForm.remove();
+    return;
+  }
+  const hours = Math.floor(remaining / 3600000);
+  const minutes = Math.floor((remaining % 3600000) / 60000);
+  const seconds = Math.floor((remaining % 60000) / 1000);
+  countdown.textContent = `${hours}h ${minutes}m ${seconds}s`;
+}
+updateCountdown();
+setInterval(updateCountdown, 1000);
 
 const bidForm = document.getElementById('bidForm');
 if (bidForm) bidForm.addEventListener('submit', async event => {

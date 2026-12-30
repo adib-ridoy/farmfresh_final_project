@@ -51,6 +51,44 @@ export function findAuctionMessages(id, limit = 100) {
   );
 }
 
+export async function findWinningAuctions(userId) {
+  return pool.query(
+    `SELECT DISTINCT ON (a.id)
+            a.id,a.title,a.status,a.quantity,a.unit,a.current_bid,a.starts_at,a.ends_at,
+            a.image_url,a.winner_price,
+            w.payment_status,w.payment_deadline,w.order_id,
+            f.farm_name
+     FROM auctions a
+     JOIN farmers f ON f.id=a.farmer_id
+     LEFT JOIN auction_winners w ON w.auction_id=a.id
+     WHERE w.winner_id=$1 OR (w.id IS NULL AND a.winner_id=$1)
+     ORDER BY a.id DESC,a.ends_at DESC`,
+    [userId],
+  );
+}
+
+export async function findAttendedAuctions(userId) {
+  return pool.query(
+    `SELECT a.id,a.title,a.status,a.quantity,a.unit,a.current_bid,a.starts_at,
+            a.ends_at,a.image_url,a.highest_bidder_id,f.farm_name,
+            CASE WHEN a.status='live' THEN 0
+                 WHEN a.status='scheduled' THEN 1
+                 ELSE 2 END AS status_rank
+     FROM auctions a
+     JOIN farmers f ON f.id=a.farmer_id
+     WHERE (
+       EXISTS (SELECT 1 FROM bids b WHERE b.auction_id=a.id AND b.user_id=$1)
+       OR EXISTS (SELECT 1 FROM auction_participants p WHERE p.auction_id=a.id AND p.user_id=$1)
+     )
+     AND NOT EXISTS (
+       SELECT 1 FROM auction_winners w
+       WHERE w.auction_id=a.id AND w.winner_id=$1
+     )
+     ORDER BY status_rank ASC,a.ends_at DESC,a.id DESC`,
+    [userId],
+  );
+}
+
 export async function findFarmerId(userId) {
   return pool.query("SELECT id FROM farmers WHERE user_id = $1", [userId]);
 }
@@ -189,7 +227,7 @@ export async function postAuctionMessage(auctionId, userId, message) {
   ]);
   if (auction.rowCount === 0)
     return { error: "Auction not found", status: 404 };
-  if (!["live", "ended"].includes(auction.rows[0].status)) {
+  if (auction.rows[0].status !== "live") {
     return { error: "Auction chat is unavailable", status: 400 };
   }
   const result = await pool.query(
