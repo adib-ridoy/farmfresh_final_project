@@ -3,7 +3,7 @@
 <section class="page-header">
   <div class="container">
     <h1 class="page-title">Auction History</h1>
-    <p class="page-subtitle">Review auctions you won and auctions you attended</p>
+    <p class="page-subtitle">Review won, lost, and active auctions</p>
     <nav class="breadcrumb">
       <a href="/" class="breadcrumb-link">Home</a>
       <span class="breadcrumb-separator">/</span>
@@ -34,11 +34,36 @@
                   <td><strong><%= a.title %></strong><br><small><%= a.farm_name %></small></td>
                   <td><%= a.quantity %> <%= a.unit %></td>
                   <td class="bid-amount-cell">৳<%= Number(a.winner_price || a.current_bid).toFixed(2) %></td>
-                  <td><span class="status-badge winning"><%= a.payment_status || 'pending' %></span></td>
-                  <td><a class="btn btn-outline" href="/auction/<%= a.id %>">View Auction</a><% if (a.order_id) { %> <a class="btn btn-primary" href="/my-orders">View Order</a><% } %></td>
+                  <td><span class="status-badge winning"><%= a.payment_status || 'pending' %></span><% if (a.payment_deadline && !a.order_id) { %><br><small>Due <%= new Date(a.payment_deadline).toLocaleString() %></small><% } %></td>
+                  <td><a class="btn btn-outline" href="/auction/<%= a.id %>">View Auction</a><% if (a.payment_status === 'pending' && !a.order_id) { %> <a class="btn btn-primary" href="/auction/<%= a.id %>/settle">Complete checkout</a><% } else if (a.order_id) { %> <a class="btn btn-primary" href="/auction/<%= a.id %>/settle">Settlement</a><a class="btn btn-outline" href="/my-orders">Orders</a><% } %></td>
                 </tr>
               <% }) %>
             </tbody>
+          </table>
+        </div>
+      <% } %>
+    </section>
+
+    <section class="bid-history-section">
+      <div class="section-title">
+        <h2><i class="fas fa-flag-checkered" style="color:#9f3434"></i> Lost Auctions</h2>
+        <span class="live-indicator"><%= lostAuctions.length %> finalized</span>
+      </div>
+      <% if (!lostAuctions || lostAuctions.length === 0) { %>
+        <p style="color:#666">No finalized auction losses yet.</p>
+      <% } else { %>
+        <div class="bid-history-table">
+          <table>
+            <thead><tr><th>Auction</th><th>Your highest bid</th><th>Winning bid</th><th>Status</th><th></th></tr></thead>
+            <tbody><% lostAuctions.forEach(a => { %>
+              <tr>
+                <td><strong><%= a.title %></strong><br><small><%= a.farm_name %></small></td>
+                <td>৳<%= Number(a.my_highest_bid || 0).toFixed(2) %></td>
+                <td><%= a.winner_price ? `৳${Number(a.winner_price).toFixed(2)}` : 'No winner' %></td>
+                <td><%= a.status %></td>
+                <td><a class="btn btn-outline" href="/auction/<%= a.id %>">View result</a></td>
+              </tr>
+            <% }) %></tbody>
           </table>
         </div>
       <% } %>

@@ -56,12 +56,16 @@ export async function createShipment(orderId, sellerId, values) {
       return { error: "Order not found", status: 404 };
     }
     const ownership = await client.query(
-      `SELECT 1
-       FROM order_items oi
-       JOIN products p ON p.id=oi.product_id
-       JOIN farmers f ON f.id=p.farmer_id
-       WHERE oi.order_id=$1 AND f.user_id=$2
-       LIMIT 1`,
+      `SELECT 1 FROM orders o
+       WHERE o.id=$1 AND (
+         o.farmer_id=(SELECT f.id FROM farmers f WHERE f.user_id=$2)
+         OR EXISTS (
+           SELECT 1 FROM order_items oi
+           JOIN products p ON p.id=oi.product_id
+           JOIN farmers f ON f.id=p.farmer_id
+           WHERE oi.order_id=o.id AND f.user_id=$2
+         )
+       )`,
       [orderId, sellerId],
     );
     if (ownership.rowCount === 0) {
@@ -115,9 +119,12 @@ export async function createShipment(orderId, sellerId, values) {
     );
 
     const items = await client.query(
-      `SELECT oi.id,oi.product_id,oi.quantity,p.name,p.unit
+      `SELECT oi.id,oi.product_id,oi.quantity,
+              COALESCE(oi.item_name,p.name) AS name,
+              COALESCE(oi.unit,p.unit) AS unit
        FROM order_items oi LEFT JOIN products p ON p.id=oi.product_id
-       WHERE oi.order_id=$1`,
+      WHERE oi.order_id=$1
+      ORDER BY oi.id`,
       [orderId],
     );
     for (const item of items.rows) {
@@ -185,7 +192,8 @@ export async function receiveShipment(shipmentId, coldHubId, employeeId) {
   try {
     await client.query("BEGIN");
     const shipment = await client.query(
-      `SELECT s.*,o.status AS order_status,o.id AS order_id
+      `SELECT s.*,o.status AS order_status,o.id AS order_id,o.user_id,
+          o.auction_id,o.farmer_id
        FROM cold_hub_shipments s JOIN orders o ON o.id=s.order_id
        WHERE s.id=$1 AND s.cold_hub_id=$2 FOR UPDATE`,
       [shipmentId, coldHubId],
@@ -404,25 +412,57 @@ export async function submitQualityAssurance(
       note: values.notes,
     });
 
+    await client.query(
+      "DELETE FROM quality_assurance_items WHERE quality_assurance_id=$1",
+      [qa.rows[0].id],
+    );
+    await client.query(
+      "DELETE FROM order_fulfillment_adjustments WHERE quality_assurance_id=$1",
+      [qa.rows[0].id],
+    );
     const shipmentItems = await client.query(
-      "SELECT id,quantity FROM shipment_items WHERE shipment_id=$1",
+      `SELECT si.id,si.quantity,oi.price
+       FROM shipment_items si
+       LEFT JOIN order_items oi ON oi.id=si.order_item_id
+       WHERE si.shipment_id=$1`,
       [shipmentId],
     );
     for (const item of shipmentItems.rows) {
-      const received = parseInt(
-        values.itemQuantities?.[`received_${item.id}`] || item.quantity,
-        10,
+      const quantityField = (key, fallback) => {
+        const raw = values.itemQuantities?.[`${key}_${item.id}`];
+        return raw === undefined || raw === "" ? fallback : Number(raw);
+      };
+      const received = quantityField("received", item.quantity);
+      const accepted = quantityField(
+        "accepted",
+        values.decision === "Fully Approved" ? item.quantity : 0,
       );
-      const accepted = parseInt(
-        values.itemQuantities?.[`accepted_${item.id}`] ||
-          (values.decision === "Fully Approved" ? item.quantity : 0),
-        10,
+      const rejected = quantityField("rejected", received - accepted);
+      if (
+        ![received, accepted, rejected].every(Number.isInteger) ||
+        received < 0 ||
+        received > Number(item.quantity) ||
+        accepted < 0 ||
+        rejected < 0 ||
+        accepted + rejected !== received
+      ) {
+        await client.query("ROLLBACK");
+        return {
+          error:
+            "Received, accepted, and rejected quantities must be valid and balance",
+          status: 400,
+        };
+      }
+      const remedy = String(
+        values.itemQuantities?.[`remedy_${item.id}`] || "none",
       );
-      const rejected = parseInt(
-        values.itemQuantities?.[`rejected_${item.id}`] ||
-          Math.max(received - accepted, 0),
-        10,
-      );
+      if (rejected > 0 && !["replacement", "refund"].includes(remedy)) {
+        await client.query("ROLLBACK");
+        return {
+          error: "Choose replacement or refund for rejected quantities",
+          status: 400,
+        };
+      }
       await client.query(
         `INSERT INTO quality_assurance_items
          (quality_assurance_id,shipment_item_id,quantity_received,quantity_accepted,quantity_rejected,findings)
@@ -441,6 +481,30 @@ export async function submitQualityAssurance(
         `UPDATE shipment_items SET accepted_quantity=$1,rejected_quantity=$2 WHERE id=$3`,
         [accepted, rejected, item.id],
       );
+      if (rejected > 0) {
+        const refundAmount =
+          remedy === "refund" ? Number(item.price || 0) * rejected : 0;
+        await client.query(
+          `INSERT INTO order_fulfillment_adjustments
+           (order_id,shipment_id,shipment_item_id,quality_assurance_id,remedy,
+            quantity,refund_amount,status,details)
+           VALUES($1,$2,$3,$4,$5,$6,$7,'pending',$8)
+           ON CONFLICT(quality_assurance_id,shipment_item_id) DO UPDATE SET
+             remedy=EXCLUDED.remedy,quantity=EXCLUDED.quantity,
+             refund_amount=EXCLUDED.refund_amount,status='pending',
+             details=EXCLUDED.details,resolved_by=NULL,resolved_at=NULL,updated_at=NOW()`,
+          [
+            shipment.rows[0].order_id,
+            shipmentId,
+            item.id,
+            qa.rows[0].id,
+            remedy,
+            rejected,
+            refundAmount,
+            values.notes || values.rejectionReason || null,
+          ],
+        );
+      }
     }
 
     await client.query(
@@ -452,6 +516,40 @@ export async function submitQualityAssurance(
         shipment.rows[0].order_id,
       ],
     );
+
+    const adjustments = await client.query(
+      `SELECT remedy,quantity,refund_amount FROM order_fulfillment_adjustments
+       WHERE quality_assurance_id=$1`,
+      [qa.rows[0].id],
+    );
+    if (adjustments.rowCount > 0) {
+      const refundTotal = adjustments.rows.reduce(
+        (total, adjustment) => total + Number(adjustment.refund_amount),
+        0,
+      );
+      await client.query(
+        `INSERT INTO cold_hub_notifications(user_id,shipment_id,title,message)
+         SELECT o.user_id,$1,'Partial fulfillment action required',$2
+         FROM orders o WHERE o.id=$3`,
+        [
+          shipmentId,
+          `QA rejected units. Refund requested: ${refundTotal.toFixed(2)}; replacement units: ${adjustments.rows.filter((item) => item.remedy === "replacement").reduce((sum, item) => sum + item.quantity, 0)}.`,
+          shipment.rows[0].order_id,
+        ],
+      );
+      if (shipment.rows[0].auction_id && shipment.rows[0].farmer_id) {
+        await client.query(
+          `INSERT INTO auction_notifications(user_id,auction_id,title,message)
+           SELECT user_id,$1,'Partial auction fulfillment required',$2
+           FROM farmers WHERE id=$3`,
+          [
+            shipment.rows[0].auction_id,
+            "Cold Hub QA recorded rejected units. Review the replacement/refund adjustment.",
+            shipment.rows[0].farmer_id,
+          ],
+        );
+      }
+    }
 
     await client.query("COMMIT");
     return { success: true, qaId: qa.rows[0].id, status };

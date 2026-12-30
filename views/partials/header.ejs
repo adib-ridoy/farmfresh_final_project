@@ -3,6 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="csrf-token" content="<%= csrfToken || '' %>">
     <title>FarmFresh Marketplace - Fresh from Farm to Door</title>
     <link rel="stylesheet" href="/styles/main.css">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
@@ -51,6 +52,11 @@
                             <% if (user.role === 'cold_hub_employee') { %>
                                 <a href="/cold-hub/dashboard" class="dropdown-item" style="display:block; padding:10px 12px; color:#111; text-decoration:none;"><i class="fas fa-snowflake" style="margin-right:6px;"></i> Cold Hub Dashboard</a>
                             <% } %>
+                            <% if (user.role === 'admin') { %>
+                                <a href="/admin/fulfillment-reviews" class="dropdown-item" style="display:block; padding:10px 12px; color:#111; text-decoration:none;"><i class="fas fa-clipboard-check" style="margin-right:6px;"></i> Fulfillment Reviews</a>
+                                <a href="/admin/auction-controls" class="dropdown-item" style="display:block; padding:10px 12px; color:#111; text-decoration:none;"><i class="fas fa-gavel" style="margin-right:6px;"></i> Auction Controls</a>
+                                <a href="/admin/accounts" class="dropdown-item" style="display:block; padding:10px 12px; color:#111; text-decoration:none;"><i class="fas fa-user-shield" style="margin-right:6px;"></i> Account Controls</a>
+                            <% } %>
                             <a href="/profile" class="dropdown-item" style="display:block; padding:10px 12px; color:#111; text-decoration:none;">My Profile</a>
                             <% if (user.role === 'seller') { %>
                                 <a href="/my-farm" class="dropdown-item" style="display:block; padding:10px 12px; color:#111; text-decoration:none;">My Farm</a>
@@ -65,6 +71,8 @@
                             <% } %>
                             <a href="/my-orders" class="dropdown-item" style="display:block; padding:10px 12px; color:#111; text-decoration:none;">My Orders</a>
                             <a href="/auction-history" class="dropdown-item" style="display:block; padding:10px 12px; color:#111; text-decoration:none;"><i class="fas fa-gavel" style="margin-right:6px;"></i> Auction History</a>
+                            <a href="/active-bids" class="dropdown-item" style="display:block; padding:10px 12px; color:#111; text-decoration:none;"><i class="fas fa-hand-paper" style="margin-right:6px;"></i> Active Bids</a>
+                            <a href="/notifications" class="dropdown-item" style="display:block; padding:10px 12px; color:#111; text-decoration:none;"><i class="fas fa-bell" style="margin-right:6px;"></i> Notifications<% if (auctionUnreadCount > 0) { %> <span class="notification-count"><%= auctionUnreadCount %></span><% } %></a>
                             <a href="/logout" class="dropdown-item" style="display:block; padding:10px 12px; color:#c00; text-decoration:none;">Logout</a>
                         </div>
                     </details>

@@ -1,0 +1,53 @@
+<%- include("partials/header.ejs") %>
+<section class="page-header">
+  <div class="container">
+    <h1 class="page-title">Auction Prepaid Payments</h1>
+    <p class="page-subtitle">Verify payment attempts or record failures</p>
+  </div>
+</section>
+<section class="cart-page">
+  <div class="container">
+    <a class="btn btn-outline" href="/admin/auctions">Auction approvals</a>
+    <% if (!payments.length) { %>
+      <p>No prepaid auction orders are awaiting payment review.</p>
+    <% } else { %>
+      <table style="width:100%;border-collapse:collapse;margin-top:20px">
+        <thead><tr><th>Order</th><th>Auction</th><th>Buyer</th><th>Amount</th><th>Method</th><th>Attempt</th><th>Deadline</th><th>Actions</th></tr></thead>
+        <tbody>
+          <% payments.forEach((payment) => { %>
+            <tr>
+              <td><%= payment.order_id %></td>
+              <td><a href="/auction/<%= payment.auction_id %>"><%= payment.auction_title %></a></td>
+              <td><%= payment.buyer_name %></td>
+              <td>৳<%= Number(payment.total_price).toFixed(2) %></td>
+              <td><%= payment.payment_method %></td>
+              <td><%= payment.attempt_number || 'None' %> / <%= payment.attempt_status || 'None' %></td>
+              <td><%= new Date(payment.payment_deadline).toLocaleString() %></td>
+              <td>
+                <% if (payment.attempt_status === 'pending') { %>
+                  <button class="btn btn-primary" type="button" onclick="reviewPayment(<%= payment.order_id %>, 'confirm')">Confirm</button>
+                  <button class="btn btn-outline" type="button" onclick="reviewPayment(<%= payment.order_id %>, 'fail')">Mark failed</button>
+                <% } %>
+              </td>
+            </tr>
+          <% }) %>
+        </tbody>
+      </table>
+    <% } %>
+  </div>
+</section>
+<script>
+async function reviewPayment(orderId, action) {
+  const details = action === 'fail' ? prompt('Failure details (optional):') : '';
+  if (details === null) return;
+  const response = await fetch(`/admin/auction-payments/${orderId}/${action}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ details }),
+  });
+  const result = await response.json();
+  if (!response.ok) return alert(result.message || 'Unable to update payment');
+  location.reload();
+}
+</script>
+<%- include("partials/footer.ejs") %>

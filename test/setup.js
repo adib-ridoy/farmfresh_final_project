@@ -22,7 +22,12 @@ export async function resetTestDatabase() {
       "DELETE FROM cart WHERE user_id IN (SELECT id FROM users WHERE email LIKE $1)",
       ["phase7-%"],
     );
+    await client.query(
+      "DELETE FROM admin_audit_logs WHERE admin_id IN (SELECT id FROM users WHERE email LIKE $1)",
+      ["phase7-%"],
+    );
     await client.query("DELETE FROM quality_assurance_images");
+    await client.query("DELETE FROM order_fulfillment_adjustments");
     await client.query("DELETE FROM quality_assurance_items");
     await client.query("DELETE FROM quality_assurances");
     await client.query("DELETE FROM cold_hub_handoffs");
@@ -67,9 +72,7 @@ export async function resetTestDatabase() {
       ["Phase7 %"],
     );
     await client.query(
-      `DELETE FROM bids WHERE auction_id IN
-       (SELECT id FROM auctions WHERE title LIKE $1)`,
-      ["Phase7 %"],
+      "TRUNCATE TABLE bids,auction_bid_flags RESTART IDENTITY",
     );
     await client.query("DELETE FROM auctions WHERE title LIKE $1", [
       "Phase7 %",

@@ -179,207 +179,31 @@
     })();
 </script>
 
-<section id="auctions" class="live-auctions">
-  <div class="container">
-    <div class="section-header">
-      <div><h2 class="section-title"><i class="fas fa-gavel"></i> Live Auctions</h2><p class="section-subtitle">Bid on bulk produce directly from farmers</p></div>
-      <a class="btn btn-outline" href="/auctions">View All Auctions</a>
-    </div>
-    <% if (!auctions || auctions.length === 0) { %>
-      <p style="color:#666;">No live or upcoming auctions at the moment.</p>
-    <% } else { %>
-      <div class="auction-grid">
-        <% auctions.forEach(a => { %>
-          <article class="auction-card">
-            <div class="auction-header"><span class="auction-badge live"><%= a.status %></span></div>
-            <% if (a.image_url) { %><div class="auction-image"><img src="<%= a.image_url %>" alt="<%= a.title %>" onerror="this.onerror=null;this.style.display='none'"></div><% } %>
-            <div class="auction-content">
-              <h3><a href="/auction/<%= a.id %>"><%= a.title %></a></h3>
-              <p><%= a.quantity %> <%= a.unit %> from <%= a.farm_name %></p>
-              <p>Current bid: <strong>৳<%= a.current_bid || a.starting_price %></strong></p>
-              <p>Ends: <%= new Date(a.ends_at).toLocaleString() %></p>
-              <a class="btn btn-primary btn-block" href="/auction/<%= a.id %>">View Auction</a>
-            </div>
-          </article>
-        <% }) %>
-      </div>
-    <% } %>
-  </div>
-</section>
-
-<% if (false) { %>
-<!-- Legacy auction preview -->
-<section class="live-auctions">
+<% if (featuredAuctions.length) { %>
+<section id="featured-auctions" class="live-auctions">
     <div class="container">
-        <div class="section-header">
-            <div>
-                <h2 class="section-title"><i class="fas fa-gavel"></i> Live Auctions</h2>
-                <p class="section-subtitle">Bid on bulk produce directly from farmers</p>
-            </div>
-            <div class="auction-indicator">
-                <span class="live-dot"></span>
-                <span>3 Auctions Live Now</span>
-            </div>
-        </div>
-
-        <div class="auction-grid">
-            <!-- Auction Card 1 - Featured -->
-            <div class="auction-card featured">
-                <div class="auction-header">
-                    <span class="auction-badge live"><i class="fas fa-circle"></i> LIVE</span>
-                    <span class="auction-id">Batch #402</span>
-                </div>
-                <div class="auction-image">
-                    <img src="https://images.unsplash.com/photo-1553279768-865429fa0078?w=400&h=250&fit=crop"
-                        alt="Organic Mangoes"
-                        onerror="this.src='data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 width=%27400%27 height=%27250%27%3E%3Crect fill=%27%23fff3e0%27 width=%27400%27 height=%27250%27/%3E%3Ctext fill=%27%23ff9800%27 font-family=%27Arial%27 font-size=%2720%27 x=%2750%25%27 y=%2750%25%27 dominant-baseline=%27middle%27 text-anchor=%27middle%27%3E🥭 Organic Mangoes%3C/text%3E%3C/svg%3E'">
-                </div>
-                <div class="auction-content">
-                    <h3 class="auction-title">100kg Organic Mangoes</h3>
-                    <p class="auction-seller">by <a href="#farmers">Rahman Farms</a> • Rajshahi</p>
-
-                    <div class="auction-timer">
-                        <i class="fas fa-clock"></i>
-                        <div class="timer-display">
-                            <span class="time-unit"><span class="time-value">02</span>hrs</span>
-                            <span class="time-separator">:</span>
-                            <span class="time-unit"><span class="time-value">34</span>min</span>
-                            <span class="time-separator">:</span>
-                            <span class="time-unit"><span class="time-value">56</span>sec</span>
-                        </div>
-                    </div>
-
-                    <div class="auction-stats">
-                        <div class="stat-item">
-                            <span class="stat-label">Current High Bid</span>
-                            <span class="stat-value highlight">৳8,500</span>
-                        </div>
-                        <div class="stat-item">
-                            <span class="stat-label">Total Bids</span>
-                            <span class="stat-value">24</span>
-                        </div>
-                        <div class="stat-item">
-                            <span class="stat-label">Min Increment</span>
-                            <span class="stat-value">৳100</span>
-                        </div>
-                    </div>
-
-                    <div class="bid-input-group">
-                        <input type="number" class="bid-input" placeholder="Enter bid amount" value="8600">
-                        <button class="btn btn-primary">Place Bid</button>
-                    </div>
-
-                    <div class="auction-chat">
-                        <h4><i class="fas fa-comments"></i> Live Chat</h4>
-                        <div class="chat-messages">
-                            <div class="chat-message">
-                                <span class="chat-user">@buyer_dhaka:</span>
-                                <span class="chat-text">Great quality mangoes! 🥭</span>
-                            </div>
-                            <div class="chat-message">
-                                <span class="chat-user">@seller_rahman:</span>
-                                <span class="chat-text">All Cold Hub verified, premium grade</span>
-                            </div>
-                            <div class="chat-message">
-                                <span class="chat-user">@fresh_buyer:</span>
-                                <span class="chat-text">Bidding 8500! 💪</span>
-                            </div>
-                            <div class="chat-message system">
-                                <span class="chat-text">New bid: ৳8,500 by @fresh_buyer</span>
-                            </div>
-                        </div>
-                        <div class="chat-input-group">
-                            <input type="text" class="chat-input" placeholder="Type a message...">
-                            <button class="btn btn-icon"><i class="fas fa-paper-plane"></i></button>
-                        </div>
-                    </div>
-                </div>
-            </div>
-
-            <!-- Auction Card 2 -->
-            <div class="auction-card">
-                <div class="auction-header">
-                    <span class="auction-badge live"><i class="fas fa-circle"></i> LIVE</span>
-                    <span class="auction-id">Batch #398</span>
-                </div>
-                <div class="auction-image">
-                    <img src="https://images.unsplash.com/photo-1594282486756-576b93f4c866?w=400&h=200&fit=crop"
-                        alt="Rice"
-                        onerror="this.src='data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 width=%27400%27 height=%27200%27%3E%3Crect fill=%27%23f5f5dc%27 width=%27400%27 height=%27200%27/%3E%3Ctext fill=%27%238b4513%27 font-family=%27Arial%27 font-size=%2718%27 x=%2750%25%27 y=%2750%25%27 dominant-baseline=%27middle%27 text-anchor=%27middle%27%3E🌾 Premium Rice%3C/text%3E%3C/svg%3E'">
-                </div>
-                <div class="auction-content">
-                    <h3 class="auction-title">500kg Miniket Rice</h3>
-                    <p class="auction-seller">by <a href="#farmers">Karim Agro</a> • Dinajpur</p>
-
-                    <div class="auction-timer">
-                        <i class="fas fa-clock"></i>
-                        <div class="timer-display">
-                            <span class="time-unit"><span class="time-value">05</span>hrs</span>
-                            <span class="time-separator">:</span>
-                            <span class="time-unit"><span class="time-value">12</span>min</span>
-                            <span class="time-separator">:</span>
-                            <span class="time-unit"><span class="time-value">08</span>sec</span>
-                        </div>
-                    </div>
-
-                    <div class="auction-stats compact">
-                        <div class="stat-item">
-                            <span class="stat-label">Current Bid</span>
-                            <span class="stat-value highlight">৳32,000</span>
-                        </div>
-                        <div class="stat-item">
-                            <span class="stat-label">Bids</span>
-                            <span class="stat-value">18</span>
-                        </div>
-                    </div>
-
-                    <button class="btn btn-primary btn-block">Join Auction</button>
-                </div>
-            </div>
-
-            <!-- Auction Card 3 -->
-            <div class="auction-card">
-                <div class="auction-header">
-                    <span class="auction-badge upcoming"><i class="fas fa-clock"></i> UPCOMING</span>
-                    <span class="auction-id">Batch #410</span>
-                </div>
-                <div class="auction-image">
-                    <img src="https://images.unsplash.com/photo-1447175008436-054170c2e979?w=400&h=200&fit=crop"
-                        alt="Potatoes"
-                        onerror="this.src='data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 width=%27400%27 height=%27200%27%3E%3Crect fill=%27%23efebe9%27 width=%27400%27 height=%27200%27/%3E%3Ctext fill=%27%238d6e63%27 font-family=%27Arial%27 font-size=%2718%27 x=%2750%25%27 y=%2750%25%27 dominant-baseline=%27middle%27 text-anchor=%27middle%27%3E🥔 Fresh Potatoes%3C/text%3E%3C/svg%3E'">
-                </div>
-                <div class="auction-content">
-                    <h3 class="auction-title">1000kg Fresh Potatoes</h3>
-                    <p class="auction-seller">by <a href="#farmers">Bogra Farmers Co-op</a></p>
-
-                    <div class="auction-timer upcoming">
-                        <i class="fas fa-calendar"></i>
-                        <span>Starts in 2 days</span>
-                    </div>
-
-                    <div class="auction-stats compact">
-                        <div class="stat-item">
-                            <span class="stat-label">Starting Price</span>
-                            <span class="stat-value">৳25,000</span>
-                        </div>
-                        <div class="stat-item">
-                            <span class="stat-label">Interested</span>
-                            <span class="stat-value">45</span>
-                        </div>
-                    </div>
-
-                    <button class="btn btn-outline btn-block"><i class="fas fa-bell"></i> Set Reminder</button>
-                </div>
-            </div>
-        </div>
-
-        <div class="view-more">
-            <a href="/auction" class="btn btn-outline btn-lg">View All Auctions <i
-                    class="fas fa-arrow-right"></i></a>
-        </div>
+        <div class="section-header"><div><h2 class="section-title">Featured Auctions</h2><p class="section-subtitle">Selected live and upcoming lots</p></div><a class="btn btn-outline" href="/auctions">View all auctions</a></div>
+        <div class="auction-grid"><% featuredAuctions.forEach(auction => { %><%- include("partials/auction-card.ejs", { auction }) %><% }) %></div>
     </div>
 </section>
 <% } %>
+
+<% const homeAuctionSections = [
+    { id: "auctions", status: "live", title: "Live Auctions", items: liveAuctions, empty: "No live auctions right now." },
+    { id: "upcoming-auctions", status: "upcoming", title: "Upcoming Auctions", items: upcomingAuctions, empty: "No upcoming auctions at the moment." },
+    { id: "ended-auctions", status: "ended", title: "Recently Ended", items: endedAuctions, empty: "No ended auctions to show yet." },
+]; %>
+<% homeAuctionSections.forEach(section => { %>
+<section id="<%= section.id %>" class="live-auctions">
+    <div class="container">
+        <div class="section-header"><h2 class="section-title"><%= section.title %></h2><a class="btn btn-outline" href="/auctions?status=<%= section.status %>">Browse</a></div>
+        <% if (!section.items.length) { %><p class="auction-empty-state"><%= section.empty %></p><% } else { %>
+            <div class="auction-grid"><% section.items.forEach(auction => { %><%- include("partials/auction-card.ejs", { auction }) %><% }) %></div>
+        <% } %>
+    </div>
+</section>
+<% }) %>
+<script src="/scripts/auction-countdown.js" defer></script>
 
 <!-- Farmer Micro-Store Section -->
 <section id="farmers" class="farmer-store">

@@ -58,13 +58,27 @@ export function findFarmForEdit(userId) {
 
 export function findSellerOrders(farmerId) {
   return pool.query(
-    `SELECT DISTINCT o.id, o.order_date, o.delivery_date, o.total_price,
-            o.delivery_address, o.status, u.name as buyer_name, u.phone as buyer_phone
+    `SELECT DISTINCT o.id,o.auction_id,o.order_date,o.delivery_date,o.total_price,
+            o.delivery_address,o.status,o.payment_method,o.is_paid,
+            o.tracking_number,o.shipment_id,o.current_location,
+            u.name AS buyer_name,u.phone AS buyer_phone,
+            a.title AS auction_title,s.status AS shipment_status,
+            s.shipment_number,
+            COALESCE((
+              SELECT jsonb_agg(jsonb_build_object(
+                'id',fa.id,'remedy',fa.remedy,'quantity',fa.quantity,
+                'refund_amount',fa.refund_amount,'status',fa.status,'details',fa.details
+              ) ORDER BY fa.created_at)
+              FROM order_fulfillment_adjustments fa
+              WHERE fa.order_id=o.id AND fa.status='pending'
+            ),'[]'::jsonb) AS fulfillment_adjustments
      FROM orders o
      JOIN order_items oi ON o.id = oi.order_id
-     JOIN products p ON oi.product_id = p.id
+    LEFT JOIN products p ON oi.product_id = p.id
      JOIN users u ON o.user_id = u.id
-     WHERE p.farmer_id = $1
+     LEFT JOIN auctions a ON a.id=o.auction_id
+     LEFT JOIN cold_hub_shipments s ON s.id=o.shipment_id
+    WHERE p.farmer_id = $1 OR o.farmer_id = $1
      ORDER BY o.order_date DESC`,
     [farmerId],
   );
@@ -72,12 +86,15 @@ export function findSellerOrders(farmerId) {
 
 export function findSellerOrderItems(orderIds, farmerId) {
   return pool.query(
-    `SELECT oi.order_id, oi.product_id, oi.quantity, oi.price, oi.subtotal,
-            p.name as product_name, p.unit
+    `SELECT oi.order_id,oi.product_id,oi.quantity,oi.price,oi.subtotal,
+          COALESCE(oi.item_name,p.name) AS product_name,
+          COALESCE(oi.unit,p.unit) AS unit
      FROM order_items oi
+         JOIN orders o ON o.id=oi.order_id
      LEFT JOIN products p ON p.id = oi.product_id
-     JOIN farmers f ON p.farmer_id = f.id
-     WHERE oi.order_id = ANY($1::int[]) AND f.id = $2`,
+         LEFT JOIN farmers f ON p.farmer_id = f.id
+         WHERE oi.order_id = ANY($1::int[])
+           AND (f.id = $2 OR o.farmer_id = $2)`,
     [orderIds, farmerId],
   );
 }

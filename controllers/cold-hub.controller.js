@@ -225,14 +225,15 @@ export async function markNotificationsRead(req, res) {
 export async function createDispute(req, res) {
   try {
     const reason = (req.body.reason || "").trim();
-    if (!reason) return res.status(400).send("Dispute reason is required");
+    if (reason.length < 10 || reason.length > 2000)
+      return res.status(400).send("Dispute reason must be 10-2000 characters");
     const result = await coldHub.createDispute(
       parseInt(req.params.id, 10),
       req.session.user.id,
       reason,
     );
     if (result.error) return res.status(result.status).send(result.error);
-    res.redirect(`/cold-hub/shipments/${req.params.id}`);
+    res.redirect(`/my-orders/${result.orderId}/track`);
   } catch (error) {
     console.error("Cold Hub dispute error:", error);
     res.status(500).send("Failed to create dispute");
@@ -253,18 +254,116 @@ export async function buyerTracking(req, res) {
     if (tracking.rowCount === 0) return res.status(404).send("Order not found");
 
     const order = tracking.rows[0];
-    const [events, images] = await Promise.all([
-      coldHub.findTrackingEvents(order.id),
-      coldHub.findTrackingImages(order.shipment_id),
-    ]);
+    const [events, images, adjustments, disputes, qualityItems] =
+      await Promise.all([
+        coldHub.findTrackingEvents(order.id),
+        coldHub.findTrackingImages(order.shipment_id),
+        coldHub.findBuyerFulfillmentAdjustments(order.id, req.session.user.id),
+        coldHub.findBuyerDisputes(order.id, req.session.user.id),
+        coldHub.findBuyerQualityItems(order.id, req.session.user.id),
+      ]);
     res.render("track.ejs", {
       order,
       events: events.rows,
       qaImages: images.rows,
+      adjustments: adjustments.rows,
+      disputes: disputes.rows,
+      qualityItems: qualityItems.rows,
     });
   } catch (error) {
     console.error("Buyer tracking error:", error);
     res.status(500).send("Failed to load tracking information");
+  }
+}
+
+export async function adminFulfillmentReviews(req, res) {
+  try {
+    const [disputes, refunds] = await Promise.all([
+      coldHub.findPendingFulfillmentReviews(),
+      coldHub.findPendingRefundAdjustments(),
+    ]);
+    res.render("admin-fulfillment-reviews.ejs", {
+      disputes: disputes.rows,
+      refunds: refunds.rows,
+    });
+  } catch (error) {
+    console.error("Fulfillment review page error:", error);
+    res.status(500).send("Failed to load fulfillment reviews");
+  }
+}
+
+export async function resolveOrderDispute(req, res) {
+  try {
+    const status = req.body.decision === "dismiss" ? "dismissed" : "resolved";
+    const resolution = (req.body.resolution || "").trim();
+    if (resolution.length < 5 || resolution.length > 2000) {
+      return res
+        .status(400)
+        .json({
+          success: false,
+          message: "Resolution must be 5-2000 characters",
+        });
+    }
+    const result = await coldHub.resolveDispute(
+      parseInt(req.params.id, 10),
+      req.session.user.id,
+      resolution,
+      status,
+    );
+    if (result.error) {
+      return res
+        .status(result.status)
+        .json({ success: false, message: result.error });
+    }
+    res.json({ success: true });
+  } catch (error) {
+    console.error("Dispute resolution error:", error);
+    res
+      .status(500)
+      .json({ success: false, message: "Failed to resolve dispute" });
+  }
+}
+
+export async function markRefundProcessed(req, res) {
+  try {
+    const details = (req.body.details || "").trim();
+    const result = await coldHub.resolveRefundAdjustment(
+      parseInt(req.params.id, 10),
+      req.session.user.id,
+      details,
+    );
+    if (result.error) {
+      return res
+        .status(result.status)
+        .json({ success: false, message: result.error });
+    }
+    res.json({ success: true });
+  } catch (error) {
+    console.error("Refund resolution error:", error);
+    res
+      .status(500)
+      .json({ success: false, message: "Failed to process refund" });
+  }
+}
+
+export async function markReplacementSent(req, res) {
+  try {
+    const result = await coldHub.resolveFulfillmentAdjustment(
+      parseInt(req.params.adjustmentId, 10),
+      req.session.user.id,
+      (req.body.details || "").trim(),
+    );
+    if (result.error) {
+      return res
+        .status(result.status)
+        .json({ success: false, message: result.error });
+    }
+    res.json({ success: true });
+  } catch (error) {
+    console.error("Replacement fulfillment update error:", error);
+    res
+      .status(500)
+      .json({ success: false, message: "Failed to update replacement" });
   }
 }
 

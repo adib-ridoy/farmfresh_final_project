@@ -1,0 +1,10 @@
+<%- include("partials/header.ejs") %>
+<section class="page-header"><div class="container"><h1 class="page-title">Auction Event History</h1><p class="page-subtitle"><%= auction.title %> · Auction #<%= auction.id %></p></div></section>
+<section class="cart-page"><div class="container"><div class="admin-control-links"><a class="btn btn-outline" href="/admin/auction-controls">Auction controls</a><a class="btn btn-outline" href="/admin/auctions/<%= auction.id %>/bids.csv">Export bid audit CSV</a></div>
+  <% if (!events.length) { %><p>No auction events recorded.</p><% } else { %>
+    <div class="bid-history-table"><table style="width:100%;border-collapse:collapse"><thead><tr><th>Event</th><th>Actor</th><th>Details</th><th>Time</th></tr></thead><tbody>
+      <% events.forEach(event => { %><tr><td><%= event.event_type %></td><td><%= event.actor_name || 'System' %> <% if (event.user_id) { %>(#<%= event.user_id %>)<% } %></td><td><%= JSON.stringify(event.event_data || {}) %></td><td><%= new Date(event.created_at).toLocaleString() %></td></tr><% }) %>
+    </tbody></table></div>
+  <% } %>
+</div></section>
+<%- include("partials/footer.ejs") %>

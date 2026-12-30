@@ -171,18 +171,237 @@ export async function markNotificationsRead(userId) {
 }
 
 export async function createDispute(shipmentId, raisedBy, reason) {
-  const shipment = await pool.query(
-    "SELECT id FROM cold_hub_shipments WHERE id=$1",
-    [shipmentId],
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const shipment = await client.query(
+      `SELECT s.id,s.order_id,o.user_id,o.auction_id
+       FROM cold_hub_shipments s JOIN orders o ON o.id=s.order_id
+       WHERE s.id=$1 FOR UPDATE OF s`,
+      [shipmentId],
+    );
+    if (shipment.rowCount === 0) {
+      await client.query("ROLLBACK");
+      return { error: "Shipment not found", status: 404 };
+    }
+    if (shipment.rows[0].user_id !== raisedBy) {
+      await client.query("ROLLBACK");
+      return { error: "Only the order buyer can open a dispute", status: 403 };
+    }
+    const pending = await client.query(
+      `SELECT id FROM cold_hub_disputes
+       WHERE shipment_id=$1 AND raised_by=$2 AND status='pending'`,
+      [shipmentId, raisedBy],
+    );
+    if (pending.rowCount) {
+      await client.query("ROLLBACK");
+      return {
+        error: "A dispute is already open for this shipment",
+        status: 409,
+      };
+    }
+    const result = await client.query(
+      `INSERT INTO cold_hub_disputes(shipment_id,raised_by,reason,status)
+       VALUES($1,$2,$3,'pending') RETURNING id`,
+      [shipmentId, raisedBy, reason],
+    );
+    await client.query(
+      `INSERT INTO cold_hub_notifications(user_id,shipment_id,title,message)
+       SELECT s.seller_id,$1,'Buyer opened a delivery dispute',$2
+       FROM cold_hub_shipments s WHERE s.id=$1`,
+      [shipmentId, reason],
+    );
+    if (shipment.rows[0].auction_id) {
+      await client.query(
+        `INSERT INTO auction_notifications(user_id,auction_id,title,message)
+         SELECT f.user_id,$1,'Auction order dispute opened','The buyer opened a dispute for the auction shipment.'
+         FROM orders o JOIN farmers f ON f.id=o.farmer_id WHERE o.id=$2`,
+        [shipment.rows[0].auction_id, shipment.rows[0].order_id],
+      );
+    }
+    await client.query("COMMIT");
+    return {
+      success: true,
+      disputeId: result.rows[0].id,
+      orderId: shipment.rows[0].order_id,
+    };
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+export function findBuyerDisputes(orderId, buyerId) {
+  return pool.query(
+    `SELECT d.id,d.reason,d.status,d.resolution,d.created_at,d.updated_at
+     FROM cold_hub_disputes d
+     JOIN cold_hub_shipments s ON s.id=d.shipment_id
+     JOIN orders o ON o.id=s.order_id
+     WHERE o.id=$1 AND o.user_id=$2
+     ORDER BY d.created_at DESC`,
+    [orderId, buyerId],
   );
-  if (shipment.rowCount === 0)
-    return { error: "Shipment not found", status: 404 };
+}
+
+export function findBuyerFulfillmentAdjustments(orderId, buyerId) {
+  return pool.query(
+    `SELECT fa.id,fa.remedy,fa.quantity,fa.refund_amount,fa.status,fa.details,
+            fa.created_at,fa.resolved_at,si.product_name
+     FROM order_fulfillment_adjustments fa
+     JOIN orders o ON o.id=fa.order_id
+     JOIN shipment_items si ON si.id=fa.shipment_item_id
+     WHERE fa.order_id=$1 AND o.user_id=$2
+     ORDER BY fa.created_at DESC`,
+    [orderId, buyerId],
+  );
+}
+
+export function findBuyerQualityItems(orderId, buyerId) {
+  return pool.query(
+    `SELECT si.product_name,si.unit,qai.quantity_received,qai.quantity_accepted,
+            qai.quantity_rejected,qai.findings
+     FROM orders o
+     JOIN cold_hub_shipments s ON s.order_id=o.id
+     JOIN quality_assurances qa ON qa.shipment_id=s.id
+     JOIN quality_assurance_items qai ON qai.quality_assurance_id=qa.id
+     JOIN shipment_items si ON si.id=qai.shipment_item_id
+     WHERE o.id=$1 AND o.user_id=$2
+     ORDER BY qai.id`,
+    [orderId, buyerId],
+  );
+}
+
+export function findPendingFulfillmentReviews() {
+  return pool.query(
+    `SELECT 'dispute' AS review_type,d.id,d.reason,d.status,d.created_at,
+            d.shipment_id,o.id AS order_id,o.auction_id,a.title AS auction_title,
+            buyer.name AS buyer_name,seller.name AS seller_name
+     FROM cold_hub_disputes d
+     JOIN cold_hub_shipments s ON s.id=d.shipment_id
+     JOIN orders o ON o.id=s.order_id
+     JOIN users buyer ON buyer.id=o.user_id
+     JOIN users seller ON seller.id=s.seller_id
+     LEFT JOIN auctions a ON a.id=o.auction_id
+     WHERE d.status='pending'
+     ORDER BY d.created_at ASC`,
+  );
+}
+
+export function findPendingRefundAdjustments() {
+  return pool.query(
+    `SELECT fa.id,fa.order_id,fa.quantity,fa.refund_amount,fa.details,fa.created_at,
+            o.auction_id,a.title AS auction_title,buyer.name AS buyer_name,
+            si.product_name,si.unit
+     FROM order_fulfillment_adjustments fa
+     JOIN orders o ON o.id=fa.order_id
+     JOIN shipment_items si ON si.id=fa.shipment_item_id
+     LEFT JOIN auctions a ON a.id=o.auction_id
+     JOIN users buyer ON buyer.id=o.user_id
+     WHERE fa.remedy='refund' AND fa.status='pending'
+     ORDER BY fa.created_at ASC`,
+  );
+}
+
+export async function resolveDispute(
+  disputeId,
+  adminId,
+  resolution,
+  status = "resolved",
+) {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const dispute = await client.query(
+      `UPDATE cold_hub_disputes d
+       SET status=$1,resolution=$2,resolved_by=$3,resolved_at=NOW(),updated_at=NOW()
+       FROM cold_hub_shipments s,orders o
+       WHERE d.id=$4 AND d.status='pending' AND s.id=d.shipment_id AND o.id=s.order_id
+       RETURNING d.id,d.shipment_id,o.id AS order_id,o.user_id,o.auction_id,o.farmer_id`,
+      [status, resolution, adminId, disputeId],
+    );
+    if (dispute.rowCount === 0) {
+      await client.query("ROLLBACK");
+      return { error: "Pending dispute not found", status: 404 };
+    }
+    const entry = dispute.rows[0];
+    await client.query(
+      `INSERT INTO cold_hub_notifications(user_id,shipment_id,title,message)
+       VALUES($1,$2,'Delivery dispute resolved',$3)`,
+      [entry.user_id, entry.shipment_id, resolution],
+    );
+    if (entry.auction_id) {
+      await client.query(
+        `INSERT INTO auction_notifications(user_id,auction_id,title,message)
+         VALUES($1,$2,'Auction order dispute resolved',$3)`,
+        [entry.user_id, entry.auction_id, resolution],
+      );
+    }
+    await client.query("COMMIT");
+    return { success: true };
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+export async function resolveFulfillmentAdjustment(
+  adjustmentId,
+  sellerUserId,
+  details = "",
+) {
   const result = await pool.query(
-    `INSERT INTO cold_hub_disputes(shipment_id,raised_by,reason,status)
-     VALUES($1,$2,$3,'pending') RETURNING id`,
-    [shipmentId, raisedBy, reason],
+    `UPDATE order_fulfillment_adjustments fa
+     SET status='replacement_sent',details=$1,updated_at=NOW()
+     FROM orders o JOIN farmers f ON f.id=o.farmer_id
+     WHERE fa.id=$2 AND fa.order_id=o.id AND f.user_id=$3
+       AND fa.remedy='replacement' AND fa.status='pending'
+     RETURNING fa.order_id,o.user_id,o.auction_id`,
+    [details.slice(0, 500), adjustmentId, sellerUserId],
   );
-  return { success: true, disputeId: result.rows[0].id };
+  if (!result.rowCount) {
+    return { error: "Pending replacement request not found", status: 404 };
+  }
+  await pool.query(
+    `INSERT INTO cold_hub_notifications(user_id,title,message)
+     VALUES($1,'Replacement dispatched',$2)`,
+    [
+      result.rows[0].user_id,
+      details || "The seller marked replacement units as dispatched.",
+    ],
+  );
+  return { success: true };
+}
+
+export async function resolveRefundAdjustment(
+  adjustmentId,
+  adminId,
+  details = "",
+) {
+  const result = await pool.query(
+    `UPDATE order_fulfillment_adjustments fa
+     SET status='refund_processed',details=$1,resolved_by=$2,resolved_at=NOW(),updated_at=NOW()
+     FROM orders o
+     WHERE fa.id=$3 AND fa.order_id=o.id AND fa.remedy='refund' AND fa.status='pending'
+     RETURNING fa.order_id,o.user_id,o.auction_id,fa.refund_amount`,
+    [details.slice(0, 500), adminId, adjustmentId],
+  );
+  if (!result.rowCount) {
+    return { error: "Pending refund request not found", status: 404 };
+  }
+  await pool.query(
+    `INSERT INTO cold_hub_notifications(user_id,title,message)
+     VALUES($1,'Refund processed',$2)`,
+    [
+      result.rows[0].user_id,
+      details ||
+        `Refund of ${Number(result.rows[0].refund_amount).toFixed(2)} processed.`,
+    ],
+  );
+  return { success: true };
 }
 
 export async function findBuyerTracking(orderNumber, userId) {
@@ -191,7 +410,9 @@ export async function findBuyerTracking(orderNumber, userId) {
     return { rowCount: 0, rows: [] };
 
   return pool.query(
-    `SELECT o.id,o.status,o.delivery_address,o.tracking_number,o.quality_status,
+    `SELECT o.id,o.status,o.auction_id,o.total_price,o.delivery_address,
+          o.tracking_number,o.quality_status,a.title AS auction_title,
+          a.winner_price,
             o.current_location,o.estimated_delivery_at,o.created_at,
             s.id AS shipment_id,s.shipment_number,s.status AS shipment_status,
             s.received_at,s.ready_at,s.handed_at,
@@ -200,6 +421,7 @@ export async function findBuyerTracking(orderNumber, userId) {
             qa.appearance_status,qa.packaging_status,qa.notes,qa.confirmed_at,
             qa.employee_id
      FROM orders o
+    LEFT JOIN auctions a ON a.id=o.auction_id
      LEFT JOIN cold_hub_shipments s ON s.order_id=o.id
      LEFT JOIN cold_hubs h ON h.id=s.cold_hub_id
      LEFT JOIN quality_assurances qa ON qa.shipment_id=s.id

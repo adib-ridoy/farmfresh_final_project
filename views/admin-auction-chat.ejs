@@ -1,0 +1,74 @@
+<%- include("partials/header.ejs") %>
+<section class="page-header">
+  <div class="container">
+    <h1 class="page-title">Auction Chat Moderation</h1>
+    <p class="page-subtitle">Review reported messages and moderation activity</p>
+  </div>
+</section>
+<section class="cart-page">
+  <div class="container">
+    <h2>Pending Reports</h2>
+    <% if (!reports.length) { %>
+      <p>No pending chat reports.</p>
+    <% } else { %>
+      <table style="width:100%;border-collapse:collapse">
+        <thead><tr><th>Auction</th><th>Message</th><th>Reported by</th><th>Reason</th><th>Reported</th><th>Actions</th></tr></thead>
+        <tbody>
+          <% reports.forEach((report) => { %>
+            <tr>
+              <td><a href="/auction/<%= report.auction_id %>"><%= report.auction_title %></a></td>
+              <td><%= report.is_deleted ? '[Message removed by moderator]' : report.message %></td>
+              <td><%= report.reporter_name %></td>
+              <td><%= report.reason || 'No reason provided' %></td>
+              <td><%= new Date(report.created_at).toLocaleString() %></td>
+              <td>
+                <% if (!report.is_deleted) { %>
+                  <button class="btn btn-primary" type="button" onclick="moderateChatMessage(<%= report.auction_id %>, <%= report.message_id %>)">Remove</button>
+                <% } %>
+                <button class="btn btn-outline" type="button" onclick="resolveChatReport(<%= report.report_id %>, 'dismiss')">Dismiss</button>
+              </td>
+            </tr>
+          <% }) %>
+        </tbody>
+      </table>
+    <% } %>
+
+    <h2 style="margin-top:36px">Moderation Log</h2>
+    <% if (!moderationLogs.length) { %>
+      <p>No moderation activity recorded.</p>
+    <% } else { %>
+      <table style="width:100%;border-collapse:collapse">
+        <thead><tr><th>Action</th><th>Actor</th><th>Details</th><th>Time</th></tr></thead>
+        <tbody>
+          <% moderationLogs.forEach((entry) => { %>
+            <tr>
+              <td><%= entry.action %></td>
+              <td><%= entry.actor_name || 'System' %></td>
+              <td><%= entry.details || '' %></td>
+              <td><%= new Date(entry.created_at).toLocaleString() %></td>
+            </tr>
+          <% }) %>
+        </tbody>
+      </table>
+    <% } %>
+  </div>
+</section>
+<script>
+async function postModerationAction(url, payload = {}) {
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const result = await response.json();
+  if (!response.ok) return alert(result.message || 'Moderation action failed');
+  location.reload();
+}
+function moderateChatMessage(auctionId, messageId) {
+  postModerationAction(`/admin/auction-chat/${auctionId}/messages/${messageId}/delete`);
+}
+function resolveChatReport(reportId, decision) {
+  postModerationAction(`/admin/auction-chat/reports/${reportId}/resolve`, { decision });
+}
+</script>
+<%- include("partials/footer.ejs") %>
