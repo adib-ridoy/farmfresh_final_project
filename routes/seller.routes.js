@@ -3,6 +3,7 @@ import { body } from "express-validator";
 import { requireAuth, requireSeller } from "../middleware/auth.js";
 import { handleValidationErrors } from "../middleware/validation.js";
 import { productUpload } from "../middleware/upload.js";
+import { requireAuctionCsrf } from "../middleware/security.js";
 import * as seller from "../controllers/seller.controller.js";
 
 const router = Router();
@@ -11,6 +12,7 @@ router.get("/create-shop", seller.createShopPage);
 router.post(
   "/create-shop",
   requireSeller,
+  requireAuctionCsrf,
   [
     body("farmName")
       .trim()
@@ -38,6 +40,7 @@ router.get("/profile/edit", requireAuth, seller.editProfilePage);
 router.post(
   "/profile/edit",
   requireAuth,
+  requireAuctionCsrf,
   [
     body("name")
       .trim()
@@ -136,6 +139,7 @@ router.get("/edit-farm", requireSeller, seller.editFarmPage);
 router.post(
   "/edit-farm",
   requireSeller,
+  requireAuctionCsrf,
   [
     body("farmName")
       .trim()

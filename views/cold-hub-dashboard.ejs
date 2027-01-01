@@ -17,6 +17,7 @@
     </div>
 
     <div style="display:flex;gap:10px;margin:20px 0;">
+      <% if (hub.is_verified) { %><a class="btn btn-primary" href="/cold-hub/seller-verifications">Seller Verification</a><% } %>
       <a class="btn btn-outline" href="/cold-hub/shipments">All Shipments</a>
       <a class="btn btn-outline" href="/cold-hub/shipments?status=Pending%20Hub%20Receipt">Inbound</a>
       <a class="btn btn-outline" href="/cold-hub/shipments?status=Quality%20Assurance%20Pending">Waiting QA</a>

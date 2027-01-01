@@ -1,5 +1,6 @@
 import * as seller from "../models/seller.repository.js";
 import pool from "../config/database.js";
+import * as verification from "../models/seller-verification.repository.js";
 
 export function createShopPage(req, res) {
   if (!req.session.user || req.session.user.role !== "seller") {
@@ -29,7 +30,7 @@ export async function createShop(req, res) {
       mobileNumber: body.mobileNumber,
     });
     if (!created) return res.redirect("/");
-    res.redirect("/profile");
+    res.redirect("/my-farm");
   } catch (err) {
     console.error("Create shop error", err);
     res.status(500).send("Create shop failed");
@@ -102,14 +103,23 @@ export function addProductPage(req, res) {
 
 export async function myFarm(req, res) {
   try {
-    const farmerRes = await seller.findFarm(req.session.user.id);
+    const [farmerRes, hubsRes, verificationRes] = await Promise.all([
+      seller.findFarm(req.session.user.id),
+      verification.findAvailableHubs(),
+      verification.findVerificationForSeller(req.session.user.id),
+    ]);
     const farm = farmerRes.rowCount ? farmerRes.rows[0] : null;
     let products = [];
     if (farm) {
       const prodRes = await seller.findFarmProducts(farm.id);
       products = prodRes.rows;
     }
-    res.render("my-farm.ejs", { farm, products });
+    res.render("my-farm.ejs", {
+      farm,
+      products,
+      hubs: hubsRes.rows,
+      verification: verificationRes.rows[0] || null,
+    });
   } catch (err) {
     console.error("My farm load error", err);
     res.status(500).send("Failed to load farm details");
@@ -277,7 +287,7 @@ export async function sellerOrders(req, res) {
       }
     }
     const hubsRes = await pool.query(
-      "SELECT id,hub_name,district,address FROM cold_hubs WHERE is_active=true AND is_verified=false OR is_active=true AND is_verified=true ORDER BY hub_name",
+      "SELECT id,hub_name,district,address FROM cold_hubs WHERE is_active=true AND is_verified=true ORDER BY hub_name",
     );
     res.render("seller-orders.ejs", {
       orders,

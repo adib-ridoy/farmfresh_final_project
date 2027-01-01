@@ -12,6 +12,11 @@ export async function requireColdHub(req, res, next) {
       return res.status(403).send("Cold Hub account is inactive");
     }
     req.coldHub = hub.rows[0];
+    if (!req.coldHub.is_verified) {
+      return res
+        .status(403)
+        .send("Cold Hub registration is pending admin approval");
+    }
     next();
   } catch (error) {
     next(error);

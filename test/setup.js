@@ -1,15 +1,22 @@
 import "dotenv/config.js";
 
 process.env.NODE_ENV = "test";
-process.env.DB_NAME = "farmfresh_test";
+const testDatabase = process.env.FARMFRESH_TEST_DB || "farmfresh_test";
 
-if ((process.env.DB_NAME || "").includes("farmfresh_test") === false) {
-  throw new Error('Tests require DB_NAME to include "farmfresh_test"');
+if (!/^farmfresh_test(?:_[a-z0-9]+)?$/.test(testDatabase)) {
+  throw new Error("Tests require a dedicated farmfresh_test database name");
 }
-import pool from "../config/database.js";
-import { initializeDatabase } from "../config/schema.js";
+process.env.DB_NAME = testDatabase;
+const { default: pool } = await import("../config/database.js");
+const { initializeDatabase } = await import("../config/schema.js");
 
 export async function resetTestDatabase() {
+  const database = await pool.query("SELECT current_database() AS name");
+  if (database.rows[0].name !== testDatabase) {
+    throw new Error(
+      "Refusing to reset a database other than the selected test database",
+    );
+  }
   await initializeDatabase();
   const client = await pool.connect();
   try {

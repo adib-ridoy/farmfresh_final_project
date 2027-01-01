@@ -562,7 +562,6 @@ ALTER TABLE auctions ADD CONSTRAINT auctions_anti_sniping_extension_check
                  AND ends_at <= original_ends_at + anti_sniping_max_extension_minutes * INTERVAL '1 minute');
 ALTER TABLE orders DROP CONSTRAINT IF EXISTS orders_auction_id_fkey;
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS auction_id INTEGER REFERENCES auctions(id) ON DELETE SET NULL;
-DROP TABLE IF EXISTS wishlist;
 
 -- Existing installations: orders can contain products from multiple sellers.
 ALTER TABLE orders ALTER COLUMN farmer_id DROP NOT NULL;
@@ -580,6 +579,20 @@ ALTER TABLE products ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT
 ALTER TABLE order_items ALTER COLUMN product_id DROP NOT NULL;
 ALTER TABLE order_items ADD COLUMN IF NOT EXISTS item_name VARCHAR(255);
 ALTER TABLE order_items ADD COLUMN IF NOT EXISTS unit VARCHAR(50);
+ALTER TABLE farmers ADD COLUMN IF NOT EXISTS verification_hub_id INTEGER REFERENCES cold_hubs(id) ON DELETE SET NULL;
+ALTER TABLE farmers ADD COLUMN IF NOT EXISTS verification_was_assigned BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE farmers ADD COLUMN IF NOT EXISTS verification_status VARCHAR(20);
+ALTER TABLE farmers ADD COLUMN IF NOT EXISTS verification_reason TEXT;
+ALTER TABLE farmers ADD COLUMN IF NOT EXISTS verification_application_note TEXT;
+ALTER TABLE farmers ADD COLUMN IF NOT EXISTS verification_submitted_at TIMESTAMP;
+ALTER TABLE farmers ADD COLUMN IF NOT EXISTS verification_reviewed_at TIMESTAMP;
+ALTER TABLE farmers ADD COLUMN IF NOT EXISTS verification_reviewed_by INTEGER REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE farmers ADD COLUMN IF NOT EXISTS verification_revision INTEGER NOT NULL DEFAULT 0;
+UPDATE farmers SET verification_status=CASE WHEN is_verified THEN 'approved' ELSE 'pending' END WHERE verification_status IS NULL;
+UPDATE farmers SET verification_was_assigned=TRUE WHERE verification_hub_id IS NOT NULL AND verification_was_assigned=FALSE;
+ALTER TABLE farmers ALTER COLUMN verification_status SET DEFAULT 'pending';
+ALTER TABLE farmers ALTER COLUMN verification_status SET NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_farmers_verification_hub_status ON farmers(verification_hub_id,verification_status);
 
 CREATE INDEX IF NOT EXISTS idx_cold_hub_shipments_order ON cold_hub_shipments(order_id);
 CREATE INDEX IF NOT EXISTS idx_cold_hub_shipments_hub ON cold_hub_shipments(cold_hub_id,status);

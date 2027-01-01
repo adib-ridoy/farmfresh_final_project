@@ -20,6 +20,7 @@ import sellerRoutes from "./routes/seller.routes.js";
 import authRoutes from "./routes/auth.routes.js";
 import auctionRoutes from "./routes/auction.routes.js";
 import coldHubRoutes from "./routes/cold-hub.routes.js";
+import sellerVerificationRoutes from "./routes/seller-verification.routes.js";
 
 const app = express();
 const port = appConfig.port;
@@ -267,6 +268,7 @@ app.use(sellerRoutes);
 app.use(authRoutes);
 app.use(auctionRoutes);
 app.use(coldHubRoutes);
+app.use(sellerVerificationRoutes);
 
 app.use(notFoundHandler);
 app.use(errorHandler);

@@ -32,7 +32,8 @@ export function findFarm(userId) {
   return pool.query(
     `SELECT id, farm_name, location, district, address, farm_size, products, experience,
             bank_name, account_number, account_holder_name, mobile_banking_provider,
-            mobile_banking_number, is_verified, rating, total_reviews, updated_at
+          mobile_banking_number, is_verified, verification_hub_id, verification_status,
+          verification_reason, rating, total_reviews, updated_at
      FROM farmers WHERE user_id = $1`,
     [userId],
   );
@@ -229,18 +230,66 @@ export function insertProduct(farmerId, values) {
   );
 }
 
+async function requestVerificationAfterIdentityChange(client, userId) {
+  const result = await client.query(
+    `UPDATE farmers SET verification_status='pending',is_verified=false,
+       verification_reason='Farm or contact details changed; review is required.',
+       verification_submitted_at=NOW(),verification_reviewed_at=NULL,verification_reviewed_by=NULL
+     WHERE user_id=$1 AND verification_status='approved' AND is_verified=true
+       AND verification_hub_id IS NOT NULL
+     RETURNING id,farm_name,verification_hub_id`,
+    [userId],
+  );
+  if (!result.rowCount) return;
+  const farm = result.rows[0];
+  await client.query(
+    `INSERT INTO admin_audit_logs(admin_id,entity_type,entity_id,action,details)
+     VALUES(NULL,'seller_verification',$1,'details_changed',$2::jsonb)`,
+    [
+      farm.id,
+      JSON.stringify({
+        actor_user_id: userId,
+        hub_id: farm.verification_hub_id,
+      }),
+    ],
+  );
+  await client.query(
+    `INSERT INTO auction_notifications(user_id,title,message)
+     VALUES($1,'Seller verification pending','Your farm or contact details changed and require review.')`,
+    [userId],
+  );
+  await client.query(
+    `INSERT INTO auction_notifications(user_id,title,message)
+     SELECT user_id,'Seller verification submitted',$2 FROM cold_hub_users
+     WHERE cold_hub_id=$1 AND is_active=true`,
+    [
+      farm.verification_hub_id,
+      `${farm.farm_name} changed verification details.`,
+    ],
+  );
+}
+
 export async function updateProfile(userId, role, name, phone, farmValues) {
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
+    const previousUser = await client.query(
+      "SELECT name,phone FROM users WHERE id=$1 FOR UPDATE",
+      [userId],
+    );
     await client.query(
       "UPDATE users SET name = $1, phone = $2, updated_at = NOW() WHERE id = $3",
       [name, phone || null, userId],
     );
     if (role === "seller") {
+      const previousFarm = await client.query(
+        "SELECT farm_name,district,address FROM farmers WHERE user_id=$1 FOR UPDATE",
+        [userId],
+      );
       await client.query(
         `UPDATE farmers SET farm_name = $1, district = $2, address = $3,
-         farm_size = $4, updated_at = NOW() WHERE user_id = $5`,
+         farm_size = $4, verification_revision = verification_revision + 1,
+         updated_at = NOW() WHERE user_id = $5`,
         [
           farmValues.farmName || null,
           farmValues.district || null,
@@ -249,6 +298,18 @@ export async function updateProfile(userId, role, name, phone, farmValues) {
           userId,
         ],
       );
+      const oldUser = previousUser.rows[0];
+      const oldFarm = previousFarm.rows[0];
+      if (
+        oldFarm &&
+        (oldUser.name !== name ||
+          oldUser.phone !== (phone || null) ||
+          oldFarm.farm_name !== (farmValues.farmName || null) ||
+          oldFarm.district !== (farmValues.district || null) ||
+          oldFarm.address !== (farmValues.address || null))
+      ) {
+        await requestVerificationAfterIdentityChange(client, userId);
+      }
     }
     await client.query("COMMIT");
   } catch (err) {
@@ -304,26 +365,51 @@ export async function createShop(userId, values) {
   }
 }
 
-export function updateFarm(userId, values) {
-  return pool.query(
-    `UPDATE farmers SET farm_name = $1, location = $2, district = $3, address = $4,
+export async function updateFarm(userId, values) {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const previous = await client.query(
+      "SELECT farm_name,district,address FROM farmers WHERE user_id=$1 FOR UPDATE",
+      [userId],
+    );
+    const result = await client.query(
+      `UPDATE farmers SET farm_name = $1, location = $2, district = $3, address = $4,
      farm_size = $5, products = $6, experience = $7, bank_name = $8,
      account_number = $9, account_holder_name = $10, mobile_banking_provider = $11,
-     mobile_banking_number = $12, updated_at = NOW() WHERE user_id = $13`,
-    [
-      values.farmName,
-      values.location,
-      values.district,
-      values.address,
-      values.farmSize ? parseFloat(values.farmSize) : null,
-      values.products,
-      values.experience,
-      values.bankName,
-      values.accountNumber,
-      values.accountName,
-      values.mobileBanking,
-      values.mobileNumber,
-      userId,
-    ],
-  );
+    mobile_banking_number = $12, verification_revision = verification_revision + 1,
+    updated_at = NOW() WHERE user_id = $13`,
+      [
+        values.farmName,
+        values.location,
+        values.district,
+        values.address,
+        values.farmSize ? parseFloat(values.farmSize) : null,
+        values.products,
+        values.experience,
+        values.bankName,
+        values.accountNumber,
+        values.accountName,
+        values.mobileBanking,
+        values.mobileNumber,
+        userId,
+      ],
+    );
+    const oldFarm = previous.rows[0];
+    if (
+      oldFarm &&
+      (oldFarm.farm_name !== (values.farmName ?? null) ||
+        oldFarm.district !== (values.district ?? null) ||
+        oldFarm.address !== (values.address ?? null))
+    ) {
+      await requestVerificationAfterIdentityChange(client, userId);
+    }
+    await client.query("COMMIT");
+    return result;
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
 }
