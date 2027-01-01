@@ -118,10 +118,8 @@
                 <p style="margin:0;">
                   <% if (!p.is_active) { %>
                     <span style="color:#6b7280;">Status: Deactivated</span>
-                  <% } else if (p.is_verified) { %>
-                    <span style="color:#16a34a;">Status: Verified</span>
                   <% } else { %>
-                    <span style="color:#9ca3af;">Status: Pending</span>
+                    <span style="color:#16a34a;">Status: Active</span>
                   <% } %>
                 </p>
                 <div class="product-management-actions">
@@ -129,7 +127,7 @@
                     <a class="btn btn-outline" href="/seller/products/<%= p.id %>/edit">Edit</a>
                     <form action="/seller/products/<%= p.id %>/deactivate" method="post" onsubmit="return confirm('Deactivate this product? Existing orders remain intact.')"><button class="btn btn-outline" type="submit">Deactivate</button></form>
                   <% } else { %>
-                    <form action="/seller/products/<%= p.id %>/reactivate" method="post"><button class="btn btn-primary" type="submit">Reactivate for review</button></form>
+                    <form action="/seller/products/<%= p.id %>/reactivate" method="post"><button class="btn btn-primary" type="submit">Reactivate product</button></form>
                   <% } %>
                 </div>
               </div>

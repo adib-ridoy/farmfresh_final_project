@@ -2,6 +2,8 @@ import bcrypt from "bcryptjs";
 import * as coldHubWorkflow from "../models/cold-hub-workflow.repository.js";
 import pool from "../config/database.js";
 import * as coldHub from "../models/cold-hub.repository.js";
+import * as steadfast from "../models/steadfast.repository.js";
+import { isSteadfastConfigured } from "../utils/steadfast-courier.js";
 
 export function registerPage(req, res) {
   res.render("cold-hub-register.ejs");
@@ -206,6 +208,41 @@ export async function handoffShipment(req, res) {
   }
 }
 
+export async function bookSteadfastShipment(req, res) {
+  try {
+    const result = await steadfast.bookSteadfastShipment(
+      parseInt(req.params.id, 10),
+      req.coldHub.id,
+      req.session.user.id,
+    );
+    if (result.error) return res.status(result.status).send(result.error);
+    res.redirect(`/cold-hub/shipments/${req.params.id}`);
+  } catch (error) {
+    console.error("SteadFast booking error:", error);
+    res
+      .status(502)
+      .send(
+        "The parcel booking could not be saved. Check the invoice before retrying.",
+      );
+  }
+}
+
+export async function confirmCourierPickup(req, res) {
+  try {
+    const result = await steadfast.confirmSteadfastPickup(
+      parseInt(req.params.id, 10),
+      req.coldHub.id,
+      req.session.user.id,
+      req.file ? `/uploads/${req.file.filename}` : null,
+    );
+    if (result.error) return res.status(result.status).send(result.error);
+    res.redirect(`/cold-hub/shipments/${req.params.id}`);
+  } catch (error) {
+    console.error("SteadFast pickup confirmation error:", error);
+    res.status(500).send("Failed to confirm courier pickup");
+  }
+}
+
 export async function notifications(req, res) {
   try {
     const result = await coldHub.findNotifications(req.session.user.id);
@@ -297,12 +334,10 @@ export async function resolveOrderDispute(req, res) {
     const status = req.body.decision === "dismiss" ? "dismissed" : "resolved";
     const resolution = (req.body.resolution || "").trim();
     if (resolution.length < 5 || resolution.length > 2000) {
-      return res
-        .status(400)
-        .json({
-          success: false,
-          message: "Resolution must be 5-2000 characters",
-        });
+      return res.status(400).json({
+        success: false,
+        message: "Resolution must be 5-2000 characters",
+      });
     }
     const result = await coldHub.resolveDispute(
       parseInt(req.params.id, 10),
@@ -390,6 +425,7 @@ export async function shipmentDetail(req, res) {
       qa: qa.rowCount ? qa.rows[0] : null,
       qaImages: qaImages.rows,
       events: events.rows,
+      steadfastConfigured: isSteadfastConfigured(),
     });
   } catch (error) {
     console.error("Cold Hub shipment detail error:", error);

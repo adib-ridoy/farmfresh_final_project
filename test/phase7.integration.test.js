@@ -5,10 +5,12 @@ import bcrypt from "bcryptjs";
 import pg from "pg";
 import { app, httpServer, io as socketServer } from "../index.js";
 import pool from "../config/database.js";
+import { appConfig } from "../config/app.js";
 import { resetTestDatabase, closeTestDatabase } from "./setup.js";
 import { createShipment } from "../models/cold-hub-workflow.repository.js";
 import { placeBid, runAuctionLifecycle } from "../models/auction.repository.js";
 import { createAuctionChatToken } from "../utils/auction-chat-token.js";
+import { syncSteadfastStatus } from "../models/steadfast.repository.js";
 
 let buyerId;
 let buyerCookie;
@@ -228,14 +230,14 @@ describe("cart and checkout", () => {
     expect(excessive.status).toBe(400);
   });
 
-  it("requires product approval and supports seller edit/deactivation", async () => {
+  it("publishes active in-stock products without verification and supports seller management", async () => {
     const created = await request(app)
       .post("/add-product")
       .set("Cookie", sellerCookie)
       .type("form")
       .send({
         name: "Phase12 Review Product",
-        description: "Needs marketplace approval",
+        description: "No product approval required",
         category: "vegetables",
         unit: "kg",
         price: "55",
@@ -250,27 +252,25 @@ describe("cart and checkout", () => {
       is_verified: false,
       is_active: true,
     });
-    const unavailableCartAdd = await request(app)
+    const availableCartAdd = await request(app)
       .post("/cart/add")
       .set("Cookie", buyerCookie)
       .send({ productId, quantity: 1 });
-    expect(unavailableCartAdd.status).toBe(404);
+    expect(availableCartAdd.status).toBe(200);
 
     const publicBefore = await request(app).get("/products");
-    expect(publicBefore.text).not.toContain("Phase12 Review Product");
-    const reviewQueue = await request(app)
-      .get("/admin/products/pending")
-      .set("Cookie", adminCookie);
-    expect(reviewQueue.status).toBe(200);
-    expect(reviewQueue.text).toContain("Phase12 Review Product");
-
-    const approved = await request(app)
-      .post(`/admin/products/${productId}/review`)
-      .set("Cookie", adminCookie)
-      .send({ decision: "approve" });
-    expect(approved.status).toBe(200);
-    const publicAfterApproval = await request(app).get("/products");
-    expect(publicAfterApproval.text).toContain("Phase12 Review Product");
+    expect(publicBefore.text).toContain("Phase12 Review Product");
+    const checkout = await request(app)
+      .post("/checkout")
+      .set("Cookie", buyerCookie)
+      .set("Idempotency-Key", "c1100000-0000-4000-8000-000000000088")
+      .send({
+        deliveryAddress: "Phase7 Product Approval-Free Address",
+        phoneNumber: "01700000701",
+        paymentMethod: "cod",
+      });
+    expect(checkout.status).toBe(200);
+    expect(checkout.body.success).toBe(true);
 
     const edited = await request(app)
       .post(`/seller/products/${productId}/edit`)
@@ -278,7 +278,7 @@ describe("cart and checkout", () => {
       .type("form")
       .send({
         name: "Phase12 Edited Product",
-        description: "Changed, needs reapproval",
+        description: "Changed without product approval",
         category: "vegetables",
         unit: "kg",
         price: "60",
@@ -319,14 +319,8 @@ describe("cart and checkout", () => {
       stock_quantity: 7,
       is_verified: false,
     });
-    const hiddenAfterEdit = await request(app).get("/products");
-    expect(hiddenAfterEdit.text).not.toContain("Phase12 Edited Product");
-
-    const reapproved = await request(app)
-      .post(`/admin/products/${productId}/review`)
-      .set("Cookie", adminCookie)
-      .send({ decision: "approve" });
-    expect(reapproved.status).toBe(200);
+    const publicAfterEdit = await request(app).get("/products");
+    expect(publicAfterEdit.text).toContain("Phase12 Edited Product");
     const deactivated = await request(app)
       .post(`/seller/products/${productId}/deactivate`)
       .set("Cookie", sellerCookie);
@@ -351,6 +345,17 @@ describe("cart and checkout", () => {
       is_active: true,
       is_verified: false,
     });
+    expect((await request(app).get("/products")).text).toContain(
+      "Phase12 Edited Product",
+    );
+    expect(
+      (
+        await request(app)
+          .post("/cart/add")
+          .set("Cookie", buyerCookie)
+          .send({ productId, quantity: 1 })
+      ).status,
+    ).toBe(200);
   });
 
   it("adds and updates cart quantity", async () => {
@@ -2046,16 +2051,13 @@ describe("Cold Hub workflow", () => {
       false,
     ]);
 
-    const login = await request(app)
+    const hubAgent = request.agent(app);
+    const login = await hubAgent
       .post("/cold-hub/login")
       .type("form")
       .send({ email: "phase7-hub@example.test", password: "Phase7Hub123" });
     expect(login.status).toBe(302);
-    const hubCookie = login.headers["set-cookie"][0].split(";")[0];
-    expect(
-      (await request(app).get("/cold-hub/dashboard").set("Cookie", hubCookie))
-        .status,
-    ).toBe(403);
+    expect((await hubAgent.get("/cold-hub/dashboard")).status).toBe(403);
     await pool.query("UPDATE users SET role='hub_admin' WHERE id=$1", [
       adminId,
     ]);
@@ -2066,10 +2068,7 @@ describe("Cold Hub workflow", () => {
       .send({ decision: "approve" });
     expect(approval.status).toBe(302);
     await pool.query("UPDATE users SET role='admin' WHERE id=$1", [adminId]);
-    expect(
-      (await request(app).get("/cold-hub/dashboard").set("Cookie", hubCookie))
-        .status,
-    ).toBe(200);
+    expect((await hubAgent.get("/cold-hub/dashboard")).status).toBe(200);
   });
 
   it("ships, receives, qualifies, and hands off an order", async () => {
@@ -2125,20 +2124,20 @@ describe("Cold Hub workflow", () => {
     const [refundItemId, replacementItemId, acceptedItemId] =
       shipmentItem.rows.map((item) => item.id);
 
-    const hubLogin = await request(app)
+    const hubAgent = request.agent(app);
+    const hubLogin = await hubAgent
       .post("/cold-hub/login")
       .type("form")
       .send({ email: "phase7-hub@example.test", password: "Phase7Hub123" });
-    const hubCookie = hubLogin.headers["set-cookie"]?.[0]?.split(";")[0];
 
-    const received = await request(app)
-      .post(`/cold-hub/shipments/${shipmentId}/receive`)
-      .set("Cookie", hubCookie);
+    expect(hubLogin.status).toBe(302);
+    const received = await hubAgent.post(
+      `/cold-hub/shipments/${shipmentId}/receive`,
+    );
     expect(received.status).toBe(302);
 
-    const quality = await request(app)
+    const quality = await hubAgent
       .post(`/cold-hub/shipments/${shipmentId}/quality`)
-      .set("Cookie", hubCookie)
       .type("form")
       .send({
         decision: "Partially Approved",
@@ -2205,16 +2204,107 @@ describe("Cold Hub workflow", () => {
       [shipmentId, buyerId],
     );
 
-    const handoff = await request(app)
-      .post(`/cold-hub/shipments/${shipmentId}/handoff`)
-      .set("Cookie", hubCookie)
-      .type("form")
-      .send({
-        handoffMethod: "Carrier handoff",
-        deliveryProvider: "Phase7 Delivery",
-        shipmentOrParcelReference: "PHASE7-PARCEL",
+    const originalFetch = globalThis.fetch;
+    const originalApiKey = appConfig.steadfastApiKey;
+    const originalSecretKey = appConfig.steadfastSecretKey;
+    const courierCalls = [];
+    appConfig.steadfastApiKey = "test-api-key";
+    appConfig.steadfastSecretKey = "test-secret-key";
+    let mockedCourierStatus = "partial_delivered";
+    globalThis.fetch = async (url, options) => {
+      courierCalls.push({
+        url,
+        options,
+        body: options.body ? JSON.parse(options.body) : null,
       });
-    expect(handoff.status).toBe(302);
+      if (options.method === "GET") {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            status: 200,
+            delivery_status: mockedCourierStatus,
+          }),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          status: 200,
+          consignment: {
+            consignment_id: 123456,
+            invoice: `FF-${orderId}`,
+            tracking_code: "SF-TEST-TRACK",
+            status: "in_review",
+          },
+        }),
+      };
+    };
+    try {
+      const booking = await hubAgent.post(
+        `/cold-hub/shipments/${shipmentId}/courier-booking`,
+      );
+      expect(booking.status).toBe(302);
+      expect(courierCalls).toHaveLength(1);
+      expect(courierCalls[0].options.method).toBe("POST");
+      expect(courierCalls[0].body).toMatchObject({
+        invoice: `FF-${orderId}`,
+        recipient_phone: "01700000701",
+        recipient_address: "Phase9 Winner Delivery Address",
+        cod_amount: 80,
+      });
+      const booked = await pool.query(
+        `SELECT courier_provider,courier_invoice,courier_consignment_id,
+                courier_tracking_code,courier_booking_state,courier_picked_up_at
+         FROM cold_hub_shipments WHERE id=$1`,
+        [shipmentId],
+      );
+      expect(booked.rows[0]).toMatchObject({
+        courier_provider: "steadfast",
+        courier_invoice: `FF-${orderId}`,
+        courier_consignment_id: "123456",
+        courier_tracking_code: "SF-TEST-TRACK",
+        courier_booking_state: "booked",
+        courier_picked_up_at: null,
+      });
+      await hubAgent.post(`/cold-hub/shipments/${shipmentId}/courier-booking`);
+      expect(courierCalls).toHaveLength(1);
+
+      const pickup = await hubAgent.post(
+        `/cold-hub/shipments/${shipmentId}/courier-pickup`,
+      );
+      expect(pickup.status).toBe(302);
+      const pickedUp = await pool.query(
+        "SELECT courier_picked_up_at,status FROM cold_hub_shipments WHERE id=$1",
+        [shipmentId],
+      );
+      expect(pickedUp.rows[0].courier_picked_up_at).not.toBeNull();
+      expect(pickedUp.rows[0].status).toBe("Handed to Delivery System");
+
+      const partialStatus = await syncSteadfastStatus(
+        shipmentId,
+        `FF-${orderId}`,
+      );
+      expect(partialStatus.providerStatus).toBe("partial_delivered");
+      const statusRequest = courierCalls.at(-1);
+      expect(statusRequest.url).toContain(`/status_by_invoice/FF-${orderId}`);
+      expect(statusRequest.options.headers).toMatchObject({
+        "Api-Key": "test-api-key",
+        "Secret-Key": "test-secret-key",
+      });
+      const partial = await pool.query(
+        "SELECT status FROM orders WHERE id=$1",
+        [orderId],
+      );
+      expect(partial.rows[0].status).toBe("Delivery Exception");
+      mockedCourierStatus = "delivered";
+      await syncSteadfastStatus(shipmentId, `FF-${orderId}`);
+    } finally {
+      globalThis.fetch = originalFetch;
+      appConfig.steadfastApiKey = originalApiKey;
+      appConfig.steadfastSecretKey = originalSecretKey;
+    }
 
     const tracking = await request(app)
       .get(`/my-orders/${orderId}/track`)
@@ -2223,6 +2313,12 @@ describe("Cold Hub workflow", () => {
     expect(tracking.text).toContain("Phase9 Fulfillment Auction");
     expect(tracking.text).toContain("refund");
     expect(tracking.text).toContain("damaged");
+    expect(tracking.text).toContain("SF-TEST-TRACK");
+    const delivered = await pool.query(
+      "SELECT status FROM orders WHERE id=$1",
+      [orderId],
+    );
+    expect(delivered.rows[0].status).toBe("Delivered");
 
     const adminReviews = await request(app)
       .get("/admin/fulfillment-reviews")

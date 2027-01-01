@@ -60,8 +60,8 @@ export function findSellerProduct(productId, farmerId) {
 export function updateSellerProduct(productId, farmerId, values) {
   return pool.query(
     `UPDATE products SET name=$1,description=$2,category=$3,price=$4,
-       stock_quantity=$5,unit=$6,image_url=COALESCE($7,image_url),
-       is_verified=FALSE,updated_at=NOW()
+      stock_quantity=$5,unit=$6,image_url=COALESCE($7,image_url),
+      updated_at=NOW()
      WHERE id=$8 AND farmer_id=$9 AND is_active=TRUE
      RETURNING id`,
     [
@@ -88,7 +88,7 @@ export function deactivateSellerProduct(productId, farmerId) {
 
 export function reactivateSellerProduct(productId, farmerId) {
   return pool.query(
-    `UPDATE products SET is_active=TRUE,is_verified=FALSE,updated_at=NOW()
+    `UPDATE products SET is_active=TRUE,updated_at=NOW()
      WHERE id=$1 AND farmer_id=$2 AND is_active=FALSE RETURNING id`,
     [productId, farmerId],
   );
@@ -216,7 +216,7 @@ export function insertProduct(farmerId, values) {
   return pool.query(
     `INSERT INTO products
        (farmer_id, name, description, category, price, market_price, stock_quantity, unit, image_url, is_organic, is_verified)
-     VALUES ($1, $2, $3, $4, $5, NULL, $6, $7, $8, FALSE, FALSE)`,
+    VALUES ($1, $2, $3, $4, $5, NULL, $6, $7, $8, FALSE, FALSE)`,
     [
       farmerId,
       values.name,

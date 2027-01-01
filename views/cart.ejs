@@ -117,7 +117,7 @@
                                     <p class="item-farmer">by <a href="/farmer/<%= item.farmer_id %>" style="text-decoration:none; color:inherit;"><%= item.farm_name %></a></p>
                                     <p class="item-price">৳<%= item.price %>/<%= item.unit || 'kg' %></p>
                                     <p style="font-size: 0.85rem; color: #666; margin-top: 5px;">Stock: <%= item.stock_quantity %> available</p>
-                                    <% if (!item.is_verified || !item.is_active) { %><p class="cart-item-unavailable">Unavailable: product is pending approval or deactivated.</p><% } %>
+                                    <% if (!item.is_active) { %><p class="cart-item-unavailable">Unavailable: product is deactivated.</p><% } %>
                                 </div>
                                 <div class="cart-item-actions">
                                     <div class="quantity-control">

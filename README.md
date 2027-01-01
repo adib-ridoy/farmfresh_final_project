@@ -45,6 +45,12 @@ DELIVERY_FEE=50
 GOOGLE_CLIENT_ID=
 GOOGLE_CLIENT_SECRET=
 GOOGLE_CALLBACK_URL=http://localhost:3000/auth/google/callback
+STEADFAST_API_KEY=
+STEADFAST_SECRET_KEY=
+STEADFAST_API_BASE_URL=https://portal.packzy.com/api/v1
+STEADFAST_API_KEY=
+STEADFAST_SECRET_KEY=
+STEADFAST_API_BASE_URL=https://portal.packzy.com/api/v1
 ```
 
 Never commit `.env`. Generate a session secret with:
@@ -78,6 +84,7 @@ npm run dev
 npm run db:init
 npm run test:phase2
 npm run test:phase4
+npm run worker:auction
 npm audit
 ```
 
@@ -111,9 +118,18 @@ Farmers can create and manage auctions from `/create-auction` and `/seller/aucti
 - After creating a shop, a seller selects an approved hub from `/my-farm` and submits their existing farm details. An optional application note can explain a correction or appeal. Uploaded verification documents are not supported.
 - Hub reviewers use `/cold-hub/seller-verifications` to approve or reject assigned applications, or revoke an approval. Rejection and revocation require a reason. Sellers and hub reviewers receive in-app notifications; actions are recorded in `admin_audit_logs`.
 - Rejected or revoked sellers can edit their details and resubmit to an approved hub. A seller can change hubs; an already approved seller must be reviewed again after changing hubs. Changes to an assigned, approved seller's name, phone, farm name, district, or address also require re-review.
-- Seller verification gates auction creation and editing. Product approval and marketplace sales remain separate; existing auctions, products, and orders are not automatically canceled when verification changes.
+- Seller verification gates auction creation and editing. Marketplace products do not require separate product verification; active products with stock are listed and can be purchased. Existing auctions, products, and orders are not automatically canceled when seller verification changes.
 - Existing verified sellers retain their verification during migration. An existing verified seller without an assigned hub can select their first hub without losing approval. Unverified existing sellers must submit an application.
 - Back up the database before deploying and test the schema initializer against a copy first. Although the verification migration preserves existing seller access, the existing initializer also modifies other constraints and triggers at startup; it is not a versioned production migration system.
+
+## SteadFast Delivery
+
+- Cold Hub staff can book QA-approved seller orders with SteadFast. The courier invoice is unique per order, and COD uses the order total, including its per-seller delivery fee.
+- Booking and physical pickup are separate actions. Confirm pickup only after the courier collects the parcel; an optional receipt is recorded in the shipment timeline.
+- The auction worker polls SteadFast by invoice every five minutes for booked parcels. The supplied API documentation has no webhook contract. Only the `delivered` response completes an order; partial, cancelled, held, and unknown outcomes remain delivery exceptions.
+- Run `npm run worker:auction` during local development for polling; Docker Compose starts the worker service automatically.
+- `STEADFAST_API_KEY` and `STEADFAST_SECRET_KEY` are blank by default. Booking and polling remain disabled until both are configured. If a booking times out ambiguously, check SteadFast using the saved invoice before taking manual recovery action; the app will not automatically submit another parcel.
+- Pathao and Sundarban are visible as unavailable options until their API documentation and credentials are provided. Do not copy sample credential values from courier documentation.
 
 ## Test Accounts
 

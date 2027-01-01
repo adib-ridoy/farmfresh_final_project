@@ -28,7 +28,7 @@ export async function addCartItem(userId, productId, quantity) {
     await client.query("BEGIN");
     const product = await client.query(
       `SELECT id,stock_quantity FROM products
-       WHERE id=$1 AND is_verified=TRUE AND is_active=TRUE FOR UPDATE`,
+       WHERE id=$1 AND is_active=TRUE FOR UPDATE`,
       [productId],
     );
     if (!product.rowCount) {
@@ -79,7 +79,7 @@ export async function updateCartItemForUser(userId, cartId, quantity) {
   try {
     await client.query("BEGIN");
     const item = await client.query(
-      `SELECT c.id,c.product_id,p.stock_quantity,p.is_verified,p.is_active
+      `SELECT c.id,c.product_id,p.stock_quantity,p.is_active
        FROM cart c JOIN products p ON p.id=c.product_id
        WHERE c.id=$1 AND c.user_id=$2 FOR UPDATE OF c,p`,
       [cartId, userId],
@@ -88,7 +88,7 @@ export async function updateCartItemForUser(userId, cartId, quantity) {
       await client.query("ROLLBACK");
       return { error: "Cart item not found", status: 404 };
     }
-    if (!item.rows[0].is_verified || !item.rows[0].is_active) {
+    if (!item.rows[0].is_active) {
       await client.query("ROLLBACK");
       return { error: "Product is not available", status: 400 };
     }
@@ -243,13 +243,13 @@ export async function checkout(
           },
         };
       }
-      if (!item.is_verified || !item.is_active) {
+      if (!item.is_active) {
         await client.query("ROLLBACK");
         return {
           status: 400,
           body: {
             success: false,
-            message: `Product ${item.product_id} is not approved for sale`,
+            message: `Product ${item.product_id} is unavailable`,
           },
         };
       }
@@ -309,7 +309,7 @@ export async function checkout(
         );
         const stockUpdate = await client.query(
           `UPDATE products SET stock_quantity=stock_quantity-$1,updated_at=NOW()
-           WHERE id=$2 AND stock_quantity >= $1 AND is_active=TRUE AND is_verified=TRUE`,
+           WHERE id=$2 AND stock_quantity >= $1 AND is_active=TRUE`,
           [quantity, item.product_id],
         );
         if (stockUpdate.rowCount !== 1) {
