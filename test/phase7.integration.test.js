@@ -936,7 +936,7 @@ describe("auctions", () => {
     expect(history.text).toContain("50.00");
   });
 
-  it("lists auctions and accepts seller creation", async () => {
+  it("publishes scheduled auctions immediately after seller creation", async () => {
     const listing = await request(app).get("/auctions");
     expect(listing.status).toBe(200);
 
@@ -967,10 +967,12 @@ describe("auctions", () => {
          FROM auctions WHERE title='Phase7 Live Auction'`,
     );
     expect(createdAuction.rows[0]).toMatchObject({
-      status: "draft",
-      approval_status: "pending",
+      status: "scheduled",
+      approval_status: "approved",
       reserved_quantity: 2,
     });
+    const publicListing = await request(app).get("/auctions");
+    expect(publicListing.text).toContain("Phase7 Live Auction");
   });
 
   it("rejects auction creation when requested quantity exceeds stock", async () => {

@@ -194,6 +194,9 @@ export async function createAuction(req, res) {
       startsAt >= endsAt
     )
       return res.status(400).send("Start and end times are invalid");
+    const now = new Date();
+    if (endsAt <= now)
+      return res.status(400).send("Auction end time must be in the future");
 
     if (req.body.productId) {
       const product = await pool.query(
@@ -210,8 +213,7 @@ export async function createAuction(req, res) {
       req.body.imageUrl ||= product.rows[0].image_url;
     }
 
-    const now = new Date();
-    const status = "draft";
+    const status = startsAt <= now ? "live" : "scheduled";
     const created = await auctions.createAuction(farmer.rows[0].id, {
       productId: req.body.productId ? parseInt(req.body.productId, 10) : null,
       title: req.body.title,
@@ -827,6 +829,9 @@ export async function updateAuction(req, res) {
       startsAt >= endsAt
     )
       return res.status(400).send("Start and end times are invalid");
+    const now = new Date();
+    if (endsAt <= now)
+      return res.status(400).send("Auction end time must be in the future");
 
     const result = await auctions.updateAuction(
       parseInt(req.params.id, 10),
@@ -847,7 +852,7 @@ export async function updateAuction(req, res) {
         startsAt,
         endsAt,
         antiSnipingMinutes: parseInt(req.body.antiSnipingMinutes || 2, 10),
-        status: "draft",
+        status: startsAt <= now ? "live" : "scheduled",
       },
     );
     if (result.error)
