@@ -18,6 +18,22 @@ CREATE TABLE IF NOT EXISTS users (
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
+CREATE TABLE IF NOT EXISTS admin_registration_state (
+    singleton BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK(singleton),
+    claimed_at TIMESTAMP,
+    admin_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL
+);
+INSERT INTO admin_registration_state(singleton) VALUES(TRUE) ON CONFLICT(singleton) DO NOTHING;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_users_single_admin
+    ON users ((1)) WHERE role IN ('admin','hub_admin');
+UPDATE admin_registration_state state
+SET claimed_at=COALESCE(state.claimed_at,NOW()),
+    admin_user_id=COALESCE(state.admin_user_id,existing.id)
+FROM (SELECT id FROM users WHERE role IN ('admin','hub_admin')
+      ORDER BY CASE WHEN role='hub_admin' THEN 0 ELSE 1 END,id LIMIT 1) existing
+WHERE state.singleton=TRUE;
+UPDATE users SET role='hub_admin' WHERE role='admin';
+
 -- Farmers table
 CREATE TABLE IF NOT EXISTS farmers (
     id SERIAL PRIMARY KEY,

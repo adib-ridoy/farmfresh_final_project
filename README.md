@@ -40,6 +40,7 @@ DB_NAME=farmfresh
 PORT=3000
 NODE_ENV=development
 SESSION_SECRET=replace_with_a_random_secret
+ADMIN_SETUP_KEY=replace_with_a_long_random_one_time_registration_key
 DELIVERY_FEE=50
 GOOGLE_CLIENT_ID=
 GOOGLE_CLIENT_SECRET=
@@ -51,6 +52,13 @@ Never commit `.env`. Generate a session secret with:
 ```bash
 node -e "console.log(require('crypto').randomBytes(64).toString('hex'))"
 ```
+
+Admin registration is linked in the footer and limited to one account. Set
+`ADMIN_SETUP_KEY` to a long private random value before initial setup. The first
+authorized registration claims the admin slot permanently; after an admin
+exists, registration reports that it is unavailable. Existing `admin` accounts
+are migrated to the restricted `hub_admin` role, which only manages Cold Hub
+approval.
 
 ## Database
 

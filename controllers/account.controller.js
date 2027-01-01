@@ -43,6 +43,9 @@ export async function login(req, res) {
     if (result.rowCount === 0)
       return res.status(401).send("Invalid email or password");
     const user = result.rows[0];
+    if (user.role === "hub_admin") {
+      return res.redirect("/admin/login");
+    }
     const ok = await bcrypt.compare(password, user.password);
     if (!ok) return res.status(401).send("Invalid email or password");
     req.session.user = {

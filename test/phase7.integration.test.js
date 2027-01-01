@@ -2056,12 +2056,16 @@ describe("Cold Hub workflow", () => {
       (await request(app).get("/cold-hub/dashboard").set("Cookie", hubCookie))
         .status,
     ).toBe(403);
+    await pool.query("UPDATE users SET role='hub_admin' WHERE id=$1", [
+      adminId,
+    ]);
     const approval = await request(app)
       .post(`/admin/cold-hubs/${firstHub.rows[0].id}/review`)
       .set("Cookie", adminCookie)
       .type("form")
       .send({ decision: "approve" });
     expect(approval.status).toBe(302);
+    await pool.query("UPDATE users SET role='admin' WHERE id=$1", [adminId]);
     expect(
       (await request(app).get("/cold-hub/dashboard").set("Cookie", hubCookie))
         .status,
@@ -2530,6 +2534,9 @@ describe("Cold Hub seller verification", () => {
           .send({ decision: "approve" })
       ).status,
     ).toBe(403);
+    await pool.query("UPDATE users SET role='hub_admin' WHERE id=$1", [
+      adminId,
+    ]);
     expect(
       (
         await request(app)
@@ -2538,6 +2545,7 @@ describe("Cold Hub seller verification", () => {
           .send({ decision: "approve" })
       ).status,
     ).toBe(302);
+    await pool.query("UPDATE users SET role='admin' WHERE id=$1", [adminId]);
     expect(
       (
         await request(app)
@@ -2859,5 +2867,144 @@ describe("Cold Hub seller verification", () => {
       verification_status: "pending",
       is_verified: false,
     });
+  });
+});
+
+describe("single Cold Hub administrator", () => {
+  it("keeps registration unavailable and limits the admin to hub approvals", async () => {
+    const loginPage = await request(app).get("/admin/login");
+    expect(loginPage.status).toBe(200);
+    expect(loginPage.headers["set-cookie"]).toBeDefined();
+    const registrationPage = await request(app).get("/admin/register");
+    expect(registrationPage.status).toBe(200);
+    expect(registrationPage.headers["set-cookie"]).toBeDefined();
+    expect(registrationPage.text).toContain(
+      "Registration for admin is not available",
+    );
+    const incompleteRegistration = await request(app)
+      .post("/admin/register")
+      .type("form")
+      .send({});
+    expect(incompleteRegistration.status).toBe(409);
+    expect(incompleteRegistration.text).toContain(
+      "Registration for admin is not available",
+    );
+
+    const duplicateRegistration = await request(app)
+      .post("/admin/register")
+      .type("form")
+      .send({
+        name: "Second Admin",
+        email: "phase7-second-admin@example.test",
+        phone: "01700000777",
+        password: "Phase7Admin123",
+        confirmPassword: "Phase7Admin123",
+        setupKey: "test-key",
+      });
+    expect(duplicateRegistration.status).toBe(409);
+    expect(
+      (
+        await pool.query(
+          "SELECT count(*)::int AS count FROM users WHERE role IN ('admin','hub_admin')",
+        )
+      ).rows[0].count,
+    ).toBe(1);
+
+    await pool.query("UPDATE users SET role='hub_admin' WHERE id=$1", [
+      adminId,
+    ]);
+    const loginResponse = await request(app)
+      .post("/admin/login")
+      .type("form")
+      .send({ email: "phase7-admin@example.test", password: "Phase7Admin123" });
+    expect(loginResponse.status).toBe(302);
+    const hubAdminCookie = loginResponse.headers["set-cookie"][0].split(";")[0];
+    expect(
+      (await request(app).get("/admin/cold-hubs").set("Cookie", hubAdminCookie))
+        .status,
+    ).toBe(200);
+    expect(
+      (
+        await request(app)
+          .get("/admin/products/pending")
+          .set("Cookie", hubAdminCookie)
+      ).status,
+    ).toBe(403);
+    await pool.query("UPDATE users SET role='admin' WHERE id=$1", [adminId]);
+  });
+
+  it("allows only one first-time registration even when requests race", async () => {
+    await pool.query("UPDATE users SET role='buyer' WHERE id=$1", [adminId]);
+    await pool.query(
+      "UPDATE admin_registration_state SET claimed_at=NULL,admin_user_id=NULL WHERE singleton=true",
+    );
+    const previousSetupKey = process.env.ADMIN_SETUP_KEY;
+    process.env.ADMIN_SETUP_KEY = "phase7-private-admin-setup-key";
+    const registration = (email, setupKey = process.env.ADMIN_SETUP_KEY) =>
+      request(app).post("/admin/register").type("form").send({
+        name: "First Admin",
+        email,
+        phone: "01700000777",
+        password: "Phase7Admin123",
+        confirmPassword: "Phase7Admin123",
+        setupKey,
+      });
+    let createdAdminId;
+    try {
+      const badKey = await registration(
+        "phase7-invalid-admin@example.test",
+        "incorrect-key",
+      );
+      expect(badKey.status).toBe(403);
+
+      const registrations = await Promise.all([
+        registration("phase7-first-admin-a@example.test"),
+        registration("phase7-first-admin-b@example.test"),
+      ]);
+      expect(registrations.map((response) => response.status).sort()).toEqual([
+        302, 409,
+      ]);
+      const admins = await pool.query(
+        "SELECT id,email FROM users WHERE role='hub_admin'",
+      );
+      expect(admins.rowCount).toBe(1);
+      createdAdminId = admins.rows[0].id;
+      const registrationState = await pool.query(
+        "SELECT claimed_at,admin_user_id FROM admin_registration_state WHERE singleton=true",
+      );
+      expect(registrationState.rows[0].claimed_at).not.toBeNull();
+      expect(registrationState.rows[0].admin_user_id).toBe(createdAdminId);
+
+      const loginResponse = await request(app)
+        .post("/admin/login")
+        .type("form")
+        .send({ email: admins.rows[0].email, password: "Phase7Admin123" });
+      expect(loginResponse.status).toBe(302);
+      const hubAdminCookie =
+        loginResponse.headers["set-cookie"][0].split(";")[0];
+      expect(
+        (
+          await request(app)
+            .get("/admin/cold-hubs")
+            .set("Cookie", hubAdminCookie)
+        ).status,
+      ).toBe(200);
+      expect(
+        (
+          await request(app)
+            .get("/admin/products/pending")
+            .set("Cookie", hubAdminCookie)
+        ).status,
+      ).toBe(403);
+    } finally {
+      process.env.ADMIN_SETUP_KEY = previousSetupKey;
+      if (createdAdminId) {
+        await pool.query("DELETE FROM users WHERE id=$1", [createdAdminId]);
+      }
+      await pool.query("UPDATE users SET role='admin' WHERE id=$1", [adminId]);
+      await pool.query(
+        "UPDATE admin_registration_state SET claimed_at=NULL,admin_user_id=NULL WHERE singleton=true",
+      );
+    }
   });
 });
