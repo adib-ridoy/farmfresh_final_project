@@ -2008,13 +2008,64 @@ describe("Cold Hub workflow", () => {
         password: "Phase7Hub123",
         confirmPassword: "Phase7Hub123",
       });
-    expect([302, 400]).toContain(registered.status);
+    expect(registered.status).toBe(302);
+    const firstHub = await pool.query(
+      "SELECT id,is_verified FROM cold_hubs WHERE hub_name='Phase7 Cold Hub'",
+    );
+    expect(firstHub.rows[0].is_verified).toBe(false);
+
+    const secondRegistration = await request(app)
+      .post("/cold-hub/register")
+      .type("form")
+      .send({
+        hubName: "Phase7 Second Cold Hub",
+        ownerName: "Phase7 Second Hub Manager",
+        email: "phase7-second-hub@example.test",
+        phone: "01700000798",
+        address: "Phase7 Second Hub Address",
+        district: "Dhaka",
+        password: "Phase7Hub123",
+        confirmPassword: "Phase7Hub123",
+      });
+    expect(secondRegistration.status).toBe(302);
+    const hubStatuses = await pool.query(
+      "SELECT id,is_verified FROM cold_hubs WHERE id=ANY($1::int[]) ORDER BY id",
+      [
+        [
+          firstHub.rows[0].id,
+          (
+            await pool.query(
+              "SELECT id FROM cold_hubs WHERE hub_name='Phase7 Second Cold Hub'",
+            )
+          ).rows[0].id,
+        ],
+      ],
+    );
+    expect(hubStatuses.rows.map((hub) => hub.is_verified)).toEqual([
+      false,
+      false,
+    ]);
 
     const login = await request(app)
       .post("/cold-hub/login")
       .type("form")
       .send({ email: "phase7-hub@example.test", password: "Phase7Hub123" });
     expect(login.status).toBe(302);
+    const hubCookie = login.headers["set-cookie"][0].split(";")[0];
+    expect(
+      (await request(app).get("/cold-hub/dashboard").set("Cookie", hubCookie))
+        .status,
+    ).toBe(403);
+    const approval = await request(app)
+      .post(`/admin/cold-hubs/${firstHub.rows[0].id}/review`)
+      .set("Cookie", adminCookie)
+      .type("form")
+      .send({ decision: "approve" });
+    expect(approval.status).toBe(302);
+    expect(
+      (await request(app).get("/cold-hub/dashboard").set("Cookie", hubCookie))
+        .status,
+    ).toBe(200);
   });
 
   it("ships, receives, qualifies, and hands off an order", async () => {
@@ -2382,5 +2433,431 @@ describe("admin account controls", () => {
       .send({ suspended: false });
     expect(restored.status).toBe(200);
     expect(restored.body.isSuspended).toBe(false);
+  });
+});
+
+describe("Cold Hub seller verification", () => {
+  it("scopes review, records decisions, and controls seller auction access", async () => {
+    const sellerPassword = await pool.query(
+      "SELECT password FROM users WHERE id=$1",
+      [sellerId],
+    );
+    const account = await pool.query(
+      `INSERT INTO users(name,email,password,role) VALUES('Verification Seller','phase7-verification-seller@example.test',$1,'seller') RETURNING id`,
+      [sellerPassword.rows[0].password],
+    );
+    const verificationSellerId = account.rows[0].id;
+    const farm = await pool.query(
+      `INSERT INTO farmers(user_id,farm_name,district,address,is_verified)
+       VALUES($1,'Phase7 Verification Farm','Dhaka','Verification Farm Address',false) RETURNING id`,
+      [verificationSellerId],
+    );
+    const verificationFarmId = farm.rows[0].id;
+    const hubAccounts = await pool.query(
+      `INSERT INTO users(name,email,password,role) VALUES
+       ('Review Hub One','phase7-review-hub-one@example.test',$1,'cold_hub_employee'),
+       ('Review Hub Two','phase7-review-hub-two@example.test',$1,'cold_hub_employee') RETURNING id,email`,
+      [sellerPassword.rows[0].password],
+    );
+    const hubs = [];
+    for (const [index, hubAccount] of hubAccounts.rows.entries()) {
+      const hub = await pool.query(
+        `INSERT INTO cold_hubs(user_id,hub_name,owner_name,address,is_verified)
+         VALUES($1,$2,'Hub Owner','Hub Address',$3) RETURNING id`,
+        [hubAccount.id, `Phase7 Review Hub ${index + 1}`, index === 1],
+      );
+      hubs.push(hub.rows[0].id);
+      await pool.query(
+        `INSERT INTO cold_hub_users(cold_hub_id,user_id,name) VALUES($1,$2,'Hub Owner')`,
+        [hub.rows[0].id, hubAccount.id],
+      );
+    }
+    const verificationSellerCookie = await login(
+      "phase7-verification-seller@example.test",
+      "Phase7Seller123",
+      "198.51.100.91",
+    );
+    async function loginHub(email, address) {
+      const previousTrustProxy = app.get("trust proxy");
+      app.set("trust proxy", "loopback");
+      try {
+        const response = await request(app)
+          .post("/cold-hub/login")
+          .set("X-Forwarded-For", address)
+          .type("form")
+          .send({ email, password: "Phase7Seller123" });
+        expect(response.status).toBe(302);
+        return response.headers["set-cookie"][0].split(";")[0];
+      } finally {
+        app.set("trust proxy", previousTrustProxy);
+      }
+    }
+    const firstHubCookie = await loginHub(
+      hubAccounts.rows[0].email,
+      "198.51.100.92",
+    );
+    const secondHubCookie = await loginHub(
+      hubAccounts.rows[1].email,
+      "198.51.100.93",
+    );
+    expect(
+      (
+        await request(app)
+          .get("/cold-hub/seller-verifications")
+          .set("Cookie", firstHubCookie)
+      ).status,
+    ).toBe(403);
+    expect(
+      (
+        await request(app)
+          .get("/cold-hub/seller-verifications")
+          .set("Cookie", verificationSellerCookie)
+      ).status,
+    ).toBe(403);
+    expect(
+      (
+        await request(app)
+          .post("/seller/verification")
+          .set("Cookie", verificationSellerCookie)
+          .send({ hubId: hubs[0] })
+      ).status,
+    ).toBe(400);
+    expect(
+      (
+        await request(app)
+          .post(`/admin/cold-hubs/${hubs[0]}/review`)
+          .set("Cookie", firstHubCookie)
+          .send({ decision: "approve" })
+      ).status,
+    ).toBe(403);
+    expect(
+      (
+        await request(app)
+          .post(`/admin/cold-hubs/${hubs[0]}/review`)
+          .set("Cookie", adminCookie)
+          .send({ decision: "approve" })
+      ).status,
+    ).toBe(302);
+    expect(
+      (
+        await request(app)
+          .post("/seller/verification")
+          .set("Cookie", verificationSellerCookie)
+          .send({ hubId: hubs[0] })
+      ).status,
+    ).toBe(302);
+    expect(
+      (
+        await request(app)
+          .get("/my-farm")
+          .set("Cookie", verificationSellerCookie)
+      ).text,
+    ).toContain("Phase7 Review Hub 1");
+    expect(
+      (
+        await request(app)
+          .get("/create-auction")
+          .set("Cookie", verificationSellerCookie)
+      ).status,
+    ).toBe(403);
+    const firstQueue = await request(app)
+      .get("/cold-hub/seller-verifications")
+      .set("Cookie", firstHubCookie);
+    expect(firstQueue.status).toBe(200);
+    expect(firstQueue.text).toContain("Phase7 Verification Farm");
+    const otherQueue = await request(app)
+      .get("/cold-hub/seller-verifications")
+      .set("Cookie", secondHubCookie);
+    expect(otherQueue.text).not.toContain("Phase7 Verification Farm");
+    let current = (
+      await pool.query("SELECT * FROM farmers WHERE id=$1", [
+        verificationFarmId,
+      ])
+    ).rows[0];
+    const reviewPath = `/cold-hub/seller-verifications/${verificationFarmId}`;
+    expect(
+      (
+        await request(app)
+          .post(reviewPath)
+          .set("Cookie", secondHubCookie)
+          .send({
+            decision: "approve",
+            revision: current.verification_revision,
+          })
+      ).status,
+    ).toBe(404);
+    expect(
+      (
+        await request(app)
+          .post(reviewPath)
+          .set("Cookie", firstHubCookie)
+          .send({ decision: "reject", revision: current.verification_revision })
+      ).status,
+    ).toBe(400);
+    expect(
+      (
+        await request(app).post(reviewPath).set("Cookie", firstHubCookie).send({
+          decision: "reject",
+          reason: "Update farm address",
+          revision: current.verification_revision,
+        })
+      ).status,
+    ).toBe(302);
+    current = (
+      await pool.query("SELECT * FROM farmers WHERE id=$1", [
+        verificationFarmId,
+      ])
+    ).rows[0];
+    expect(current).toMatchObject({
+      verification_status: "rejected",
+      is_verified: false,
+      verification_reason: "Update farm address",
+    });
+    expect(
+      (
+        await request(app)
+          .post("/seller/verification")
+          .set("Cookie", verificationSellerCookie)
+          .send({ hubId: hubs[0] })
+      ).status,
+    ).toBe(302);
+    const resubmitted = (
+      await pool.query("SELECT * FROM farmers WHERE id=$1", [
+        verificationFarmId,
+      ])
+    ).rows[0];
+    expect(resubmitted.verification_status).toBe("pending");
+    expect(
+      (
+        await request(app).post(reviewPath).set("Cookie", firstHubCookie).send({
+          decision: "approve",
+          revision: current.verification_revision,
+        })
+      ).status,
+    ).toBe(409);
+    await pool.query(`ALTER TABLE auction_notifications ADD CONSTRAINT phase7_verification_failure
+      CHECK (title <> 'Seller verification approved') NOT VALID`);
+    try {
+      const failed = await request(app)
+        .post(reviewPath)
+        .set("Cookie", firstHubCookie)
+        .send({
+          decision: "approve",
+          revision: resubmitted.verification_revision,
+        });
+      expect(failed.status).toBe(500);
+      const rolledBack = await pool.query(
+        "SELECT verification_status,is_verified FROM farmers WHERE id=$1",
+        [verificationFarmId],
+      );
+      expect(rolledBack.rows[0]).toMatchObject({
+        verification_status: "pending",
+        is_verified: false,
+      });
+      const failedAudit = await pool.query(
+        "SELECT id FROM admin_audit_logs WHERE entity_type='seller_verification' AND entity_id=$1 AND action='approved'",
+        [verificationFarmId],
+      );
+      expect(failedAudit.rowCount).toBe(0);
+    } finally {
+      await pool.query(
+        "ALTER TABLE auction_notifications DROP CONSTRAINT phase7_verification_failure",
+      );
+    }
+    const decisions = await Promise.all([
+      request(app).post(reviewPath).set("Cookie", firstHubCookie).send({
+        decision: "approve",
+        revision: resubmitted.verification_revision,
+      }),
+      request(app).post(reviewPath).set("Cookie", firstHubCookie).send({
+        decision: "approve",
+        revision: resubmitted.verification_revision,
+      }),
+    ]);
+    expect(decisions.map((response) => response.status).sort()).toEqual([
+      302, 409,
+    ]);
+    current = (
+      await pool.query("SELECT * FROM farmers WHERE id=$1", [
+        verificationFarmId,
+      ])
+    ).rows[0];
+    expect(current).toMatchObject({
+      verification_status: "approved",
+      is_verified: true,
+    });
+    expect(
+      (
+        await request(app)
+          .get("/create-auction")
+          .set("Cookie", verificationSellerCookie)
+      ).status,
+    ).toBe(200);
+    const edited = await request(app)
+      .post("/profile/edit")
+      .set("Cookie", verificationSellerCookie)
+      .type("form")
+      .send({
+        name: "Verification Seller",
+        phone: "",
+        farm_name: "Phase7 Verification Farm",
+        district: "Dhaka",
+        address: "Updated Farm Address",
+        farm_size: "",
+      });
+    expect(edited.status).toBe(302);
+    expect(
+      (
+        await request(app)
+          .get("/create-auction")
+          .set("Cookie", verificationSellerCookie)
+      ).status,
+    ).toBe(403);
+    const changed = (
+      await pool.query("SELECT * FROM farmers WHERE id=$1", [
+        verificationFarmId,
+      ])
+    ).rows[0];
+    expect(changed.verification_status).toBe("pending");
+    expect(
+      (
+        await request(app).post(reviewPath).set("Cookie", firstHubCookie).send({
+          decision: "approve",
+          revision: current.verification_revision,
+        })
+      ).status,
+    ).toBe(409);
+    expect(
+      (
+        await request(app).post(reviewPath).set("Cookie", firstHubCookie).send({
+          decision: "approve",
+          revision: changed.verification_revision,
+        })
+      ).status,
+    ).toBe(302);
+    current = (
+      await pool.query("SELECT * FROM farmers WHERE id=$1", [
+        verificationFarmId,
+      ])
+    ).rows[0];
+    expect(
+      (
+        await request(app)
+          .post("/seller/verification")
+          .set("Cookie", verificationSellerCookie)
+          .send({ hubId: hubs[1], note: "Please reconsider my application" })
+      ).status,
+    ).toBe(302);
+    const transferred = (
+      await pool.query("SELECT * FROM farmers WHERE id=$1", [
+        verificationFarmId,
+      ])
+    ).rows[0];
+    expect(transferred).toMatchObject({
+      verification_status: "pending",
+      is_verified: false,
+      verification_hub_id: hubs[1],
+    });
+    expect(
+      (
+        await request(app).post(reviewPath).set("Cookie", firstHubCookie).send({
+          decision: "approve",
+          revision: transferred.verification_revision,
+        })
+      ).status,
+    ).toBe(404);
+    const transferredQueue = await request(app)
+      .get("/cold-hub/seller-verifications")
+      .set("Cookie", secondHubCookie);
+    expect(transferredQueue.text).toContain("Please reconsider my application");
+    expect(
+      (
+        await request(app)
+          .post(reviewPath)
+          .set("Cookie", secondHubCookie)
+          .send({
+            decision: "approve",
+            revision: transferred.verification_revision,
+          })
+      ).status,
+    ).toBe(302);
+    current = (
+      await pool.query("SELECT * FROM farmers WHERE id=$1", [
+        verificationFarmId,
+      ])
+    ).rows[0];
+    expect(
+      (
+        await request(app)
+          .post(reviewPath)
+          .set("Cookie", secondHubCookie)
+          .send({
+            decision: "revoke",
+            reason: "Verification expired",
+            revision: current.verification_revision,
+          })
+      ).status,
+    ).toBe(302);
+    expect(
+      (
+        await request(app)
+          .get("/create-auction")
+          .set("Cookie", verificationSellerCookie)
+      ).status,
+    ).toBe(403);
+    const notifications = await pool.query(
+      "SELECT title FROM auction_notifications WHERE user_id=$1 ORDER BY id",
+      [verificationSellerId],
+    );
+    expect(notifications.rows.map((row) => row.title)).toEqual([
+      "Seller verification rejected",
+      "Seller verification approved",
+      "Seller verification pending",
+      "Seller verification approved",
+      "Seller verification approved",
+      "Seller verification revoked",
+    ]);
+    const audit = await pool.query(
+      "SELECT action,details FROM admin_audit_logs WHERE entity_type='seller_verification' AND entity_id=$1 ORDER BY id",
+      [verificationFarmId],
+    );
+    expect(audit.rows.map((row) => row.action)).toEqual([
+      "submitted",
+      "rejected",
+      "submitted",
+      "approved",
+      "details_changed",
+      "approved",
+      "submitted",
+      "approved",
+      "revoked",
+    ]);
+    expect(audit.rows[1].details).toMatchObject({
+      hub_id: hubs[0],
+      reason: "Update farm address",
+    });
+    await pool.query(
+      `UPDATE farmers SET verification_status='approved',is_verified=true,
+      verification_hub_id=NULL WHERE id=$1`,
+      [verificationFarmId],
+    );
+    expect(
+      (
+        await request(app)
+          .post("/seller/verification")
+          .set("Cookie", verificationSellerCookie)
+          .send({ hubId: hubs[0] })
+      ).status,
+    ).toBe(302);
+    const lostHub = (
+      await pool.query(
+        "SELECT verification_status,is_verified FROM farmers WHERE id=$1",
+        [verificationFarmId],
+      )
+    ).rows[0];
+    expect(lostHub).toMatchObject({
+      verification_status: "pending",
+      is_verified: false,
+    });
   });
 });

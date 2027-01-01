@@ -21,6 +21,29 @@
         <a href="/create-shop" class="btn btn-primary">Create Shop</a>
       </div>
     <% } else { %>
+      <div class="info-card" style="margin-bottom:20px;">
+        <h2 class="auth-title" style="font-size:20px;">Seller Verification</h2>
+        <p><strong>Status:</strong> <%= verification.verification_status %></p>
+        <p><strong>Cold Hub:</strong> <%= verification.hub_name || 'Not assigned' %></p>
+        <% if (verification.verification_reason) { %><p><strong>Reason:</strong> <%= verification.verification_reason %></p><% } %>
+        <% const availableVerificationHubs = hubs.filter(hub => verification.verification_status !== 'approved' || hub.id !== verification.verification_hub_id); %>
+          <% if (availableVerificationHubs.length) { %>
+            <form action="/seller/verification" method="post">
+              <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+              <div class="form-group">
+                <label for="verificationHub">Choose an approved Cold Hub</label>
+                <select id="verificationHub" name="hubId" required>
+                  <option value="">Select Cold Hub</option>
+                  <% availableVerificationHubs.forEach(hub => { %><option value="<%= hub.id %>" <%= hub.id === verification.verification_hub_id ? 'selected' : '' %>><%= hub.hub_name %><%= hub.district ? ' - ' + hub.district : '' %> (<%= hub.address %>)</option><% }) %>
+                </select>
+              </div>
+              <% if (verification.verification_status === 'approved' && verification.verification_was_assigned) { %><p>Changing hubs requires a new review and temporarily prevents creating auctions.</p><% } %>
+              <div class="form-group"><label for="verificationNote">Application or appeal note (optional)</label><textarea id="verificationNote" name="note" maxlength="1000"></textarea></div>
+              <button type="submit" class="btn btn-primary"><%= verification.verification_status === 'approved' ? (verification.verification_was_assigned ? 'Request hub change' : 'Assign Cold Hub') : 'Submit for verification' %></button>
+              <a class="btn btn-outline" href="/edit-farm">Edit farm details</a>
+            </form>
+          <% } else if (verification.verification_status !== 'approved') { %><p>No approved Cold Hubs are currently available.</p><% } %>
+      </div>
       <div class="application-container" style="align-items:flex-start;">
         <div class="application-form-card" style="width:60%;">
           <h2 class="auth-title">Farm Details</h2>

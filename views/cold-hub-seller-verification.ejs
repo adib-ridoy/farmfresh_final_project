@@ -1,0 +1,40 @@
+<%- include("partials/header.ejs") %>
+<section class="page-header"><div class="container">
+  <h1 class="page-title">Seller Verification</h1>
+  <p class="page-subtitle"><%= hub.hub_name %></p>
+  <a href="/cold-hub/dashboard">Cold Hub Dashboard</a>
+</div></section>
+<section class="cart-page"><div class="container">
+  <% if (!applications.length) { %><p>No seller applications assigned to this hub.</p><% } %>
+  <% applications.forEach(application => { %>
+    <article class="info-card" style="margin-bottom:16px;">
+      <h2><%= application.farm_name %></h2>
+      <p><strong>Status:</strong> <%= application.verification_status %></p>
+      <p><strong>Seller:</strong> <%= application.seller_name %> | <%= application.email %> | <%= application.phone || '-' %></p>
+      <p><strong>Farm:</strong> <%= application.address || '-' %>, <%= application.district || '-' %></p>
+      <p><strong>Size:</strong> <%= application.farm_size || '-' %> acres | <strong>Products:</strong> <%= application.products || '-' %> | <strong>Experience:</strong> <%= application.experience || '-' %></p>
+      <% if (application.verification_application_note) { %><p><strong>Application note:</strong> <%= application.verification_application_note %></p><% } %>
+      <% if (application.verification_reason) { %><p><strong>Previous reason:</strong> <%= application.verification_reason %></p><% } %>
+      <% if (application.verification_status === 'pending') { %>
+        <form action="/cold-hub/seller-verifications/<%= application.id %>" method="post" style="margin-top:12px;">
+          <input type="hidden" name="_csrf" value="<%= csrfToken %>"><input type="hidden" name="revision" value="<%= application.verification_revision %>">
+          <button type="submit" name="decision" value="approve" class="btn btn-primary">Approve</button>
+        </form>
+        <form action="/cold-hub/seller-verifications/<%= application.id %>" method="post" style="margin-top:12px;">
+          <input type="hidden" name="_csrf" value="<%= csrfToken %>"><input type="hidden" name="revision" value="<%= application.verification_revision %>">
+          <label for="reject-<%= application.id %>">Rejection reason</label>
+          <textarea id="reject-<%= application.id %>" name="reason" maxlength="1000" required></textarea>
+          <button type="submit" name="decision" value="reject" class="btn btn-outline">Reject</button>
+        </form>
+      <% } else if (application.verification_status === 'approved') { %>
+        <form action="/cold-hub/seller-verifications/<%= application.id %>" method="post" style="margin-top:12px;">
+          <input type="hidden" name="_csrf" value="<%= csrfToken %>"><input type="hidden" name="revision" value="<%= application.verification_revision %>">
+          <label for="revoke-<%= application.id %>">Revocation reason</label>
+          <textarea id="revoke-<%= application.id %>" name="reason" maxlength="1000" required></textarea>
+          <button type="submit" name="decision" value="revoke" class="btn btn-outline">Revoke verification</button>
+        </form>
+      <% } %>
+    </article>
+  <% }) %>
+</div></section>
+<%- include("partials/footer.ejs") %>

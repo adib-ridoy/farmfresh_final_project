@@ -97,6 +97,16 @@ Set `NODE_ENV=production`, use HTTPS, generate a strong `SESSION_SECRET`, set Po
 
 Farmers can create and manage auctions from `/create-auction` and `/seller/auctions`. Auctions automatically transition to live and ended status, accept atomic bids, support auction chat through Socket.IO, and convert winning bids into orders in My Orders.
 
+## Seller Verification
+
+- A platform admin reviews registered Cold Hubs at `/admin/cold-hubs`. Only active, approved hubs can review sellers; active hub employees are reviewers and do not receive platform-admin permissions.
+- After creating a shop, a seller selects an approved hub from `/my-farm` and submits their existing farm details. An optional application note can explain a correction or appeal. Uploaded verification documents are not supported.
+- Hub reviewers use `/cold-hub/seller-verifications` to approve or reject assigned applications, or revoke an approval. Rejection and revocation require a reason. Sellers and hub reviewers receive in-app notifications; actions are recorded in `admin_audit_logs`.
+- Rejected or revoked sellers can edit their details and resubmit to an approved hub. A seller can change hubs; an already approved seller must be reviewed again after changing hubs. Changes to an assigned, approved seller's name, phone, farm name, district, or address also require re-review.
+- Seller verification gates auction creation and editing. Product approval and marketplace sales remain separate; existing auctions, products, and orders are not automatically canceled when verification changes.
+- Existing verified sellers retain their verification during migration. An existing verified seller without an assigned hub can select their first hub without losing approval. Unverified existing sellers must submit an application.
+- Back up the database before deploying and test the schema initializer against a copy first. Although the verification migration preserves existing seller access, the existing initializer also modifies other constraints and triggers at startup; it is not a versioned production migration system.
+
 ## Test Accounts
 
 Verification scripts create isolated test records with `@example.test` addresses and should not be used against a production database.

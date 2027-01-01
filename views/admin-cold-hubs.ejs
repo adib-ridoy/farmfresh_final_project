@@ -1,0 +1,26 @@
+<%- include("partials/header.ejs") %>
+<section class="page-header"><div class="container"><h1 class="page-title">Cold Hub Approval</h1></div></section>
+<section class="cart-page"><div class="container">
+  <% if (!hubs.length) { %><p>No Cold Hubs registered.</p><% } %>
+  <% hubs.forEach(hub => { %>
+    <article class="info-card" style="margin-bottom:16px;">
+      <h2><%= hub.hub_name %></h2>
+      <p><strong>Owner:</strong> <%= hub.owner_name %> | <strong>Phone:</strong> <%= hub.phone || '-' %></p>
+      <p><strong>Address:</strong> <%= hub.address %><%= hub.district ? ', ' + hub.district : '' %></p>
+      <p><strong>License:</strong> <%= hub.license_details || '-' %> | <strong>Certification:</strong> <%= hub.certification_details || '-' %></p>
+      <p><strong>Delivery areas:</strong> <%= hub.covered_delivery_areas || '-' %></p>
+      <p><strong>Status:</strong> <%= hub.is_verified ? 'Approved' : 'Not approved' %> | <%= hub.is_active ? 'Active' : 'Inactive' %></p>
+      <form action="/admin/cold-hubs/<%= hub.id %>/review" method="post">
+        <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+        <% if (hub.is_verified) { %>
+          <label for="reason-<%= hub.id %>">Revocation reason</label>
+          <textarea id="reason-<%= hub.id %>" name="reason" maxlength="1000" required></textarea>
+          <button class="btn btn-outline" type="submit" name="decision" value="revoke">Revoke approval</button>
+        <% } else { %>
+          <button class="btn btn-primary" type="submit" name="decision" value="approve">Approve hub</button>
+        <% } %>
+      </form>
+    </article>
+  <% }) %>
+</div></section>
+<%- include("partials/footer.ejs") %>
