@@ -1,0 +1,31 @@
+<%- include("partials/header.ejs") %>
+<section class="page-header"><div class="container">
+  <h1 class="page-title">Admin Registration</h1>
+  <p class="page-subtitle">Create the single Cold Hub administrator account</p>
+</div></section>
+<section class="auth-page"><div class="container"><div class="auth-container">
+  <div class="auth-card">
+    <h2 class="auth-title">Admin Registration</h2>
+    <% if (error) { %><p role="alert"><%= error %></p><% } %>
+    <% if (registrationUnavailable) { %>
+      <p>Registration for admin is not available. An admin account has already been registered.</p>
+      <a class="btn btn-primary" href="/admin/login">Go to admin login</a>
+    <% } else if (!setupConfigured) { %>
+      <p>Admin registration is currently disabled. Contact the system operator.</p>
+    <% } else { %>
+      <p class="auth-subtitle">Registration requires the private setup key provided by the system operator. Only one admin account can be created.</p>
+      <form class="auth-form" action="/admin/register" method="post">
+        <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+        <div class="form-group"><label for="name">Full name</label><input id="name" name="name" type="text" minlength="2" maxlength="100" autocomplete="name" required></div>
+        <div class="form-group"><label for="email">Email</label><input id="email" name="email" type="email" maxlength="255" autocomplete="email" required></div>
+        <div class="form-group"><label for="phone">Phone (optional)</label><input id="phone" name="phone" type="tel" maxlength="20" autocomplete="tel"></div>
+        <div class="form-group"><label for="password">Password</label><input id="password" name="password" type="password" minlength="8" maxlength="128" autocomplete="new-password" required><small class="form-hint">At least 8 characters with letters and numbers.</small></div>
+        <div class="form-group"><label for="confirmPassword">Confirm password</label><input id="confirmPassword" name="confirmPassword" type="password" minlength="8" maxlength="128" autocomplete="new-password" required></div>
+        <div class="form-group"><label for="setupKey">Private setup key</label><input id="setupKey" name="setupKey" type="password" maxlength="512" autocomplete="off" required></div>
+        <button class="btn btn-primary btn-block" type="submit">Register admin</button>
+      </form>
+    <% } %>
+    <p class="auth-footer"><a href="/admin/login">Admin login</a></p>
+  </div>
+</div></div></section>
+<%- include("partials/footer.ejs") %>

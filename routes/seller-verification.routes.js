@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { body, param } from "express-validator";
-import { requireAdmin, requireSeller } from "../middleware/auth.js";
+import { requireHubAdmin, requireSeller } from "../middleware/auth.js";
 import { requireColdHub } from "../middleware/cold-hub.js";
 import { requireAuctionCsrf } from "../middleware/security.js";
 import { handleValidationErrors } from "../middleware/validation.js";
@@ -49,10 +49,10 @@ router.post(
   handleValidationErrors,
   verification.reviewApplication,
 );
-router.get("/admin/cold-hubs", requireAdmin, verification.adminHubs);
+router.get("/admin/cold-hubs", requireHubAdmin, verification.adminHubs);
 router.post(
   "/admin/cold-hubs/:id/review",
-  requireAdmin,
+  requireHubAdmin,
   requireAuctionCsrf,
   [
     param("id").isInt({ min: 1 }),

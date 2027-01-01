@@ -54,11 +54,10 @@
                             <% } %>
                             <% if (user.role === 'admin') { %>
                                 <a href="/admin/cold-hubs" class="dropdown-item" style="display:block; padding:10px 12px; color:#111; text-decoration:none;"><i class="fas fa-snowflake" style="margin-right:6px;"></i> Cold Hub Approval</a>
-                                <a href="/admin/fulfillment-reviews" class="dropdown-item" style="display:block; padding:10px 12px; color:#111; text-decoration:none;"><i class="fas fa-clipboard-check" style="margin-right:6px;"></i> Fulfillment Reviews</a>
-                                <a href="/admin/products/pending" class="dropdown-item" style="display:block; padding:10px 12px; color:#111; text-decoration:none;"><i class="fas fa-boxes" style="margin-right:6px;"></i> Product Review</a>
-                                <a href="/admin/auction-controls" class="dropdown-item" style="display:block; padding:10px 12px; color:#111; text-decoration:none;"><i class="fas fa-gavel" style="margin-right:6px;"></i> Auction Controls</a>
-                                <a href="/admin/accounts" class="dropdown-item" style="display:block; padding:10px 12px; color:#111; text-decoration:none;"><i class="fas fa-user-shield" style="margin-right:6px;"></i> Account Controls</a>
                             <% } %>
+                            <% if (user.role === 'hub_admin') { %>
+                                <a href="/admin/cold-hubs" class="dropdown-item" style="display:block; padding:10px 12px; color:#111; text-decoration:none;"><i class="fas fa-snowflake" style="margin-right:6px;"></i> Cold Hub Approval</a>
+                            <% } else { %>
                             <a href="/profile" class="dropdown-item" style="display:block; padding:10px 12px; color:#111; text-decoration:none;">My Profile</a>
                             <% if (user.role === 'seller') { %>
                                 <a href="/my-farm" class="dropdown-item" style="display:block; padding:10px 12px; color:#111; text-decoration:none;">My Farm</a>
@@ -75,6 +74,7 @@
                             <a href="/auction-history" class="dropdown-item" style="display:block; padding:10px 12px; color:#111; text-decoration:none;"><i class="fas fa-gavel" style="margin-right:6px;"></i> Auction History</a>
                             <a href="/active-bids" class="dropdown-item" style="display:block; padding:10px 12px; color:#111; text-decoration:none;"><i class="fas fa-hand-paper" style="margin-right:6px;"></i> Active Bids</a>
                             <a href="/notifications" class="dropdown-item" style="display:block; padding:10px 12px; color:#111; text-decoration:none;"><i class="fas fa-bell" style="margin-right:6px;"></i> Notifications<% if (auctionUnreadCount > 0) { %> <span class="notification-count"><%= auctionUnreadCount %></span><% } %></a>
+                            <% } %>
                             <a href="/logout" class="dropdown-item" style="display:block; padding:10px 12px; color:#c00; text-decoration:none;">Logout</a>
                         </div>
                     </details>

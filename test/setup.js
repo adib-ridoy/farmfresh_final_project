@@ -3,7 +3,7 @@ import "dotenv/config.js";
 process.env.NODE_ENV = "test";
 const testDatabase = process.env.FARMFRESH_TEST_DB || "farmfresh_test";
 
-if (!/^farmfresh_test(?:_[a-z0-9]+)?$/.test(testDatabase)) {
+if (!/^farmfresh_test(?:_[a-z0-9]+)*$/.test(testDatabase)) {
   throw new Error("Tests require a dedicated farmfresh_test database name");
 }
 process.env.DB_NAME = testDatabase;
@@ -89,6 +89,12 @@ export async function resetTestDatabase() {
       "Phase7 %",
     ]);
     await client.query("DELETE FROM users WHERE email LIKE $1", ["phase7-%"]);
+    await client.query(
+      `UPDATE admin_registration_state SET claimed_at=NULL,admin_user_id=NULL
+       WHERE singleton=true AND NOT EXISTS (
+         SELECT 1 FROM users WHERE role IN ('admin','hub_admin')
+       )`,
+    );
     await client.query("COMMIT");
   } catch (error) {
     await client.query("ROLLBACK");
