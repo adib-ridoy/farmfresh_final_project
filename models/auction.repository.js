@@ -594,12 +594,10 @@ export function findSellerAuctionDashboard(farmerId) {
 export function findSellerAuctionStatusTotals(farmerId) {
   return pool.query(
     `SELECT COUNT(*)::int AS total,
-            COUNT(*) FILTER (WHERE status='draft' AND approval_status='pending')::int AS pending,
             COUNT(*) FILTER (WHERE status='live')::int AS live,
             COUNT(*) FILTER (WHERE status='scheduled')::int AS upcoming,
             COUNT(*) FILTER (WHERE status='ended')::int AS ended,
-            COUNT(*) FILTER (WHERE status='cancelled' AND approval_status<>'rejected')::int AS cancelled,
-            COUNT(*) FILTER (WHERE approval_status='rejected')::int AS rejected
+            COUNT(*) FILTER (WHERE status='cancelled')::int AS cancelled
      FROM auctions WHERE farmer_id=$1`,
     [farmerId],
   );
@@ -697,7 +695,7 @@ export async function createAuction(farmerId, values) {
         values.endsAt,
         values.endsAt,
         values.status,
-        "pending",
+        "approved",
         values.antiSnipingMinutes,
       ],
     );
@@ -1915,7 +1913,7 @@ export async function updateAuction(auctionId, userId, values) {
       `UPDATE auctions SET title=$1,description=$2,category=$3,quantity=$4,reserved_quantity=$16,
       unit=$5,image_url=COALESCE($6,image_url),starting_price=$7,reserve_price=$8,
        minimum_increment=$9,delivery_location=$10,starts_at=$11,ends_at=$12,
-          original_ends_at=$12,anti_sniping_minutes=$13,status=$14,approval_status='pending',updated_at=NOW()
+          original_ends_at=$12,anti_sniping_minutes=$13,status=$14,approval_status='approved',updated_at=NOW()
       WHERE id=$15`,
       [
         values.title,
@@ -1942,7 +1940,7 @@ export async function updateAuction(auctionId, userId, values) {
       [
         auctionId,
         userId,
-        JSON.stringify({ status: values.status, approvalStatus: "pending" }),
+        JSON.stringify({ status: values.status, approvalStatus: "approved" }),
       ],
     );
     await client.query("COMMIT");

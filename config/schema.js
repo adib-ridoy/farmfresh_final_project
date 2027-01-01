@@ -361,7 +361,7 @@ CREATE TABLE IF NOT EXISTS auctions (
     ends_at TIMESTAMP NOT NULL,
     original_ends_at TIMESTAMP NOT NULL,
     status VARCHAR(50) NOT NULL DEFAULT 'draft',
-    approval_status VARCHAR(50) NOT NULL DEFAULT 'pending',
+    approval_status VARCHAR(50) NOT NULL DEFAULT 'approved',
     is_featured BOOLEAN NOT NULL DEFAULT FALSE,
     suspended_from_status VARCHAR(50),
     suspended_at TIMESTAMP,
@@ -555,7 +555,7 @@ ALTER TABLE auctions DROP CONSTRAINT IF EXISTS auctions_ends_at_check;
 ALTER TABLE auctions ADD CONSTRAINT auctions_ends_at_check CHECK (ends_at > starts_at);
 
 ALTER TABLE auctions ADD COLUMN IF NOT EXISTS reserved_quantity INTEGER NOT NULL DEFAULT 0;
-ALTER TABLE auctions ADD COLUMN IF NOT EXISTS approval_status VARCHAR(50) NOT NULL DEFAULT 'pending';
+ALTER TABLE auctions ADD COLUMN IF NOT EXISTS approval_status VARCHAR(50) NOT NULL DEFAULT 'approved';
 ALTER TABLE auctions ADD COLUMN IF NOT EXISTS is_featured BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE auctions ADD COLUMN IF NOT EXISTS suspended_from_status VARCHAR(50);
 ALTER TABLE auctions ADD COLUMN IF NOT EXISTS suspended_at TIMESTAMP;
@@ -567,6 +567,28 @@ ALTER TABLE auctions ADD CONSTRAINT auctions_status_check
 ALTER TABLE auctions DROP CONSTRAINT IF EXISTS auctions_approval_status_check;
 ALTER TABLE auctions ADD CONSTRAINT auctions_approval_status_check
     CHECK (approval_status IN ('pending','approved','rejected'));
+ALTER TABLE auctions ALTER COLUMN approval_status SET DEFAULT 'approved';
+WITH pending_drafts AS MATERIALIZED (
+    SELECT id,product_id,reserved_quantity,starts_at,ends_at
+    FROM auctions
+    WHERE approval_status='pending' AND status='draft'
+    FOR UPDATE
+), released_stock AS (
+    UPDATE products p SET stock_quantity=p.stock_quantity+pending.reserved_quantity,
+           updated_at=NOW()
+    FROM pending_drafts pending
+    WHERE pending.ends_at<=NOW() AND pending.product_id=p.id
+      AND pending.reserved_quantity>0
+    RETURNING pending.id
+)
+UPDATE auctions a SET approval_status='approved',
+    status=CASE WHEN pending.ends_at<=NOW() THEN 'ended'
+                WHEN pending.starts_at<=NOW() THEN 'live'
+                ELSE 'scheduled' END,
+    reserved_quantity=CASE WHEN pending.ends_at<=NOW() THEN 0
+                           ELSE pending.reserved_quantity END,
+    updated_at=NOW()
+FROM pending_drafts pending WHERE a.id=pending.id;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS is_suspended BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS suspended_at TIMESTAMP;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS suspension_reason TEXT;
