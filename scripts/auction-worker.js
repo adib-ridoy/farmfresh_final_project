@@ -1,6 +1,7 @@
 import "dotenv/config.js";
 import { initializeDatabase, pool } from "../config/schema.js";
 import { runAuctionLifecycle } from "../models/auction.repository.js";
+import { syncDueSteadfastShipments } from "../models/steadfast.repository.js";
 
 let timer;
 let running = null;
@@ -16,6 +17,17 @@ async function tick() {
       );
       runId = run.rows[0].id;
       const processed = await runAuctionLifecycle();
+      try {
+        await syncDueSteadfastShipments();
+      } catch (error) {
+        console.error(
+          JSON.stringify({
+            level: "error",
+            event: "steadfast_tracking_sync_failed",
+            message: error.message,
+          }),
+        );
+      }
       await pool.query(
         `UPDATE auction_worker_runs SET status='succeeded',processed_count=$1,
          finished_at=NOW() WHERE id=$2`,

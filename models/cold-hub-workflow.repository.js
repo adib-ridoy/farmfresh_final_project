@@ -14,6 +14,7 @@ const allowedStatuses = new Set([
   "Ready for Delivery",
   "Handed to Delivery System",
   "Out for Delivery",
+  "Delivery Exception",
   "Delivered",
   "Cancelled",
 ]);

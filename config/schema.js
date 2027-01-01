@@ -169,6 +169,16 @@ CREATE TABLE IF NOT EXISTS cold_hub_shipments (
     ready_at TIMESTAMP,
     handed_at TIMESTAMP,
     handoff_reference VARCHAR(100),
+    courier_provider VARCHAR(50),
+    courier_invoice VARCHAR(100),
+    courier_consignment_id VARCHAR(100),
+    courier_tracking_code VARCHAR(100),
+    courier_status VARCHAR(100),
+    courier_booking_state VARCHAR(30) NOT NULL DEFAULT 'not_booked',
+    courier_booking_error TEXT,
+    courier_booked_at TIMESTAMP,
+    courier_last_checked_at TIMESTAMP,
+    courier_picked_up_at TIMESTAMP,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
@@ -595,6 +605,18 @@ ALTER TABLE products ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT
 ALTER TABLE order_items ALTER COLUMN product_id DROP NOT NULL;
 ALTER TABLE order_items ADD COLUMN IF NOT EXISTS item_name VARCHAR(255);
 ALTER TABLE order_items ADD COLUMN IF NOT EXISTS unit VARCHAR(50);
+ALTER TABLE cold_hub_shipments ADD COLUMN IF NOT EXISTS courier_provider VARCHAR(50);
+ALTER TABLE cold_hub_shipments ADD COLUMN IF NOT EXISTS courier_invoice VARCHAR(100);
+ALTER TABLE cold_hub_shipments ADD COLUMN IF NOT EXISTS courier_consignment_id VARCHAR(100);
+ALTER TABLE cold_hub_shipments ADD COLUMN IF NOT EXISTS courier_tracking_code VARCHAR(100);
+ALTER TABLE cold_hub_shipments ADD COLUMN IF NOT EXISTS courier_status VARCHAR(100);
+ALTER TABLE cold_hub_shipments ADD COLUMN IF NOT EXISTS courier_booking_state VARCHAR(30) NOT NULL DEFAULT 'not_booked';
+ALTER TABLE cold_hub_shipments ADD COLUMN IF NOT EXISTS courier_booking_error TEXT;
+ALTER TABLE cold_hub_shipments ADD COLUMN IF NOT EXISTS courier_booked_at TIMESTAMP;
+ALTER TABLE cold_hub_shipments ADD COLUMN IF NOT EXISTS courier_last_checked_at TIMESTAMP;
+ALTER TABLE cold_hub_shipments ADD COLUMN IF NOT EXISTS courier_picked_up_at TIMESTAMP;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_cold_hub_shipments_courier_invoice
+    ON cold_hub_shipments(courier_invoice) WHERE courier_invoice IS NOT NULL;
 ALTER TABLE farmers ADD COLUMN IF NOT EXISTS verification_hub_id INTEGER REFERENCES cold_hubs(id) ON DELETE SET NULL;
 ALTER TABLE farmers ADD COLUMN IF NOT EXISTS verification_was_assigned BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE farmers ADD COLUMN IF NOT EXISTS verification_status VARCHAR(20);

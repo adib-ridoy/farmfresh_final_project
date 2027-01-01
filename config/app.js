@@ -34,4 +34,8 @@ export const appConfig = {
   pageSize,
   sessionSecret: process.env.SESSION_SECRET,
   databaseSsl: process.env.DB_SSL === "true",
+  steadfastApiKey: process.env.STEADFAST_API_KEY || "",
+  steadfastSecretKey: process.env.STEADFAST_SECRET_KEY || "",
+  steadfastApiBaseUrl:
+    process.env.STEADFAST_API_BASE_URL || "https://portal.packzy.com/api/v1",
 };

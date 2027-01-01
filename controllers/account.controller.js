@@ -94,9 +94,7 @@ export async function viewCart(req, res) {
     }
     const checkoutAllowed = cartItems.every(
       (item) =>
-        item.is_verified &&
-        item.is_active &&
-        Number(item.quantity) <= Number(item.stock_quantity),
+        item.is_active && Number(item.quantity) <= Number(item.stock_quantity),
     );
     res.render("cart.ejs", {
       cartItems,

@@ -7,6 +7,7 @@ import { registrationLimiter } from "../middleware/security.js";
 import { loginLimiter } from "../middleware/security.js";
 import { requireSeller } from "../middleware/auth.js";
 import { productUpload } from "../middleware/upload.js";
+import { requireAuctionCsrf } from "../middleware/security.js";
 import * as coldHub from "../controllers/cold-hub.controller.js";
 
 const router = Router();
@@ -157,20 +158,17 @@ router.post(
   coldHub.submitQuality,
 );
 router.post(
-  "/cold-hub/shipments/:id/handoff",
+  "/cold-hub/shipments/:id/courier-booking",
   requireColdHub,
+  requireAuctionCsrf,
+  coldHub.bookSteadfastShipment,
+);
+router.post(
+  "/cold-hub/shipments/:id/courier-pickup",
+  requireColdHub,
+  requireAuctionCsrf,
   productUpload.single("receiptImage"),
-  [
-    body("handoffMethod")
-      .trim()
-      .isLength({ min: 2, max: 100 })
-      .withMessage("Handoff method is required"),
-    body("deliveryProvider")
-      .optional({ values: "falsy" })
-      .isLength({ max: 255 }),
-  ],
-  handleValidationErrors,
-  coldHub.handoffShipment,
+  coldHub.confirmCourierPickup,
 );
 
 export default router;

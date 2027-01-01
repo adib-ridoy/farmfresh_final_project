@@ -20,6 +20,9 @@
         <% if (order.auction_id) { %><div class="spec-item"><i class="fas fa-gavel"></i><div><strong>Auction winner order</strong><span><a href="/auction/<%= order.auction_id %>"><%= order.auction_title %></a> · ৳<%= Number(order.winner_price || order.total_price).toFixed(2) %></span></div></div><% } %>
         <div class="spec-item"><i class="fas fa-map-marker-alt"></i><div><strong>Current Location</strong><span><%= order.current_location || 'Processing' %></span></div></div>
         <div class="spec-item"><i class="fas fa-truck"></i><div><strong>Tracking Number</strong><span><%= order.tracking_number || order.shipment_number || 'Pending' %></span></div></div>
+        <% if (order.courier_provider) { %><div class="spec-item"><i class="fas fa-shipping-fast"></i><div><strong>Courier</strong><span><%= order.courier_provider === 'steadfast' ? 'SteadFast' : order.courier_provider %></span></div></div><% } %>
+        <% if (order.courier_tracking_code || order.courier_invoice) { %><div class="spec-item"><i class="fas fa-barcode"></i><div><strong>Courier Parcel</strong><span><%= order.courier_tracking_code || order.courier_invoice %></span></div></div><% } %>
+        <% if (order.courier_status) { %><div class="spec-item"><i class="fas fa-route"></i><div><strong>Courier Status</strong><span><%= order.courier_status %></span></div></div><% } %>
         <div class="spec-item"><i class="fas fa-clock"></i><div><strong>Estimated Delivery</strong><span><%= order.estimated_delivery_at ? new Date(order.estimated_delivery_at).toLocaleString() : 'Pending' %></span></div></div>
       </div>
 
